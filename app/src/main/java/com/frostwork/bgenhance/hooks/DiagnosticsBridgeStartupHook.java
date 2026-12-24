@@ -22,6 +22,7 @@ public final class DiagnosticsBridgeStartupHook implements FeatureHook {
             "com.android.server.am.ContentProviderRecord";
     private static final String PROVIDER_CLASS =
             "com.frostwork.bgenhance.ModuleBridgeProvider";
+    private static final String[] PROVIDER_INFO_FIELD_NAMES = {"info", "mProviderInfo"};
 
     private volatile Field providerInfoField;
     private volatile boolean accessorPrepared = true;
@@ -38,6 +39,8 @@ public final class DiagnosticsBridgeStartupHook implements FeatureHook {
 
     @Override
     public String install(ClassLoader loader) {
+        providerInfoField = null;
+        accessorPrepared = true;
         int count = HookUtils.hookMatching(
                 CLASS_NAME, loader, this::isTarget, this::intercept);
         return status(count, accessorPrepared);
@@ -45,20 +48,35 @@ public final class DiagnosticsBridgeStartupHook implements FeatureHook {
 
     private boolean isTarget(Method method) {
         if (!matchesTarget(method)) return false;
-        try {
-            Field field = method.getParameterTypes()[1].getDeclaredField("info");
-            if (field.getType() != ProviderInfo.class) {
-                accessorPrepared = false;
-                providerInfoField = null;
-                return true;
-            }
-            field.setAccessible(true);
-            providerInfoField = field;
-        } catch (Throwable ignored) {
+        Field field = resolveProviderInfoField(method.getParameterTypes()[1]);
+        if (field == null) {
             accessorPrepared = false;
             providerInfoField = null;
+            return true;
         }
+        providerInfoField = field;
         return true;
+    }
+
+    static Field resolveProviderInfoField(Class<?> providerRecordType) {
+        if (providerRecordType == null) return null;
+        for (String name : PROVIDER_INFO_FIELD_NAMES) {
+            try {
+                Field field = providerRecordType.getDeclaredField(name);
+                if (field.getDeclaringClass() != providerRecordType
+                        || Modifier.isStatic(field.getModifiers())
+                        || field.getType() != ProviderInfo.class) {
+                    continue;
+                }
+                field.setAccessible(true);
+                return field;
+            } catch (NoSuchFieldException ignored) {
+                // Try the next verified field name.
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     static boolean matchesTarget(Method method) {

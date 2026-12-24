@@ -2,14 +2,18 @@ package com.frostwork.bgenhance.hooks;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.content.pm.ApplicationInfo;
+import android.content.pm.ProviderInfo;
 import android.os.Process;
 import com.android.server.am.ContentProviderRecord;
 import com.android.server.am.OplusAppStartupManager;
 import com.android.server.am.ProcessRecord;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import org.junit.Test;
 
@@ -92,6 +96,73 @@ public final class DiagnosticsBridgeStartupHookTest {
         assertEquals(
                 "FAILED_FAIL_OPEN:PROVIDER_INFO_ACCESSOR:INSTALLED=1",
                 DiagnosticsBridgeStartupHook.status(1, false));
+    }
+
+    @Test
+    public void resolvesInfoAndFallsBackToInstanceProviderInfoField() throws Exception {
+        Field legacy = DiagnosticsBridgeStartupHook.resolveProviderInfoField(
+                ContentProviderRecord.class);
+        assertNotNull(legacy);
+        assertEquals("info", legacy.getName());
+        assertEquals(ProviderInfo.class, legacy.getType());
+
+        Field modern = DiagnosticsBridgeStartupHook.resolveProviderInfoField(
+                ModernProviderRecord.class);
+        assertNotNull(modern);
+        assertEquals("mProviderInfo", modern.getName());
+        ProviderInfo expected = new ProviderInfo();
+        expected.name = PROVIDER_CLASS;
+        expected.authority = PROVIDER_AUTHORITY;
+        ModernProviderRecord record = new ModernProviderRecord(expected);
+        assertSame(expected, modern.get(record));
+
+        Field fallbackFromInvalidInfo = DiagnosticsBridgeStartupHook.resolveProviderInfoField(
+                WrongInfoWithValidModernRecord.class);
+        assertNotNull(fallbackFromInvalidInfo);
+        assertEquals("mProviderInfo", fallbackFromInvalidInfo.getName());
+
+        Field fallbackFromStaticInfo = DiagnosticsBridgeStartupHook.resolveProviderInfoField(
+                StaticInfoWithValidModernRecord.class);
+        assertNotNull(fallbackFromStaticInfo);
+        assertEquals("mProviderInfo", fallbackFromStaticInfo.getName());
+
+        assertNull(DiagnosticsBridgeStartupHook.resolveProviderInfoField(
+                StaticModernProviderRecord.class));
+        assertNull(DiagnosticsBridgeStartupHook.resolveProviderInfoField(
+                WrongTypeModernProviderRecord.class));
+        assertNull(DiagnosticsBridgeStartupHook.resolveProviderInfoField(
+                MissingProviderInfoRecord.class));
+        assertNull(DiagnosticsBridgeStartupHook.resolveProviderInfoField(null));
+    }
+
+    private static final class ModernProviderRecord {
+        private final ProviderInfo mProviderInfo;
+
+        private ModernProviderRecord(ProviderInfo info) {
+            this.mProviderInfo = info;
+        }
+    }
+
+    private static final class WrongInfoWithValidModernRecord {
+        private Object info;
+        private ProviderInfo mProviderInfo;
+    }
+
+    private static final class StaticInfoWithValidModernRecord {
+        private static ProviderInfo info;
+        private ProviderInfo mProviderInfo;
+    }
+
+    private static final class StaticModernProviderRecord {
+        private static ProviderInfo mProviderInfo;
+    }
+
+    private static final class WrongTypeModernProviderRecord {
+        private Object mProviderInfo;
+    }
+
+    private static final class MissingProviderInfoRecord {
+        private Object other;
     }
 
     private static final class ChainRecorder {
