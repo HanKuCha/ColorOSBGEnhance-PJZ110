@@ -49,13 +49,54 @@ public final class HansWakeSourceClassifierTest {
         reasons.put("Provider", WakeSource.PROVIDER);
         reasons.put("Sync", WakeSource.JOB_SYNC);
         reasons.put("Wakelock", WakeSource.WAKE_LOCK);
+        reasons.put("acquireWakeLock *laun... WorkSource{10358}", WakeSource.WAKE_LOCK);
+        reasons.put("acquireWakeLock mTag is emptyWorkSource{10358}", WakeSource.WAKE_LOCK);
+        reasons.put("acquireWL *job*... /WorkSource{10358}", WakeSource.WAKE_LOCK);
+        reasons.put("updateWLWorkSource *job*... /WorkSource{10358}", WakeSource.WAKE_LOCK);
+        reasons.put("disable disab... ", WakeSource.WAKE_LOCK);
+        reasons.put("disable disab... /WorkSource{10358}", WakeSource.WAKE_LOCK);
         reasons.put("MediaUnmute", WakeSource.AUDIO_MEDIA);
         reasons.put("TcpRetransmission", WakeSource.CONNECTIVITY);
         reasons.put("Watchdog", WakeSource.SYSTEM_SCENE);
+        reasons.put("trim", WakeSource.SYSTEM_SCENE);
+        reasons.put("User_Moving", WakeSource.SYSTEM_SCENE);
+        reasons.put("v1Tov2", WakeSource.SYSTEM_SCENE);
+        reasons.put("v2Tov1", WakeSource.SYSTEM_SCENE);
+        reasons.put("OCDDump:used_class", WakeSource.SYSTEM_SCENE);
 
         for (Map.Entry<String, WakeSource> entry : reasons.entrySet()) {
             assertResolved(entry.getValue(), HansWakeSourceClassifier.classifyTerminal(
                     entry.getKey(), "component"));
+        }
+    }
+
+    @Test
+    public void malformedProxyWakeLockReasonsFailOpen() {
+        String[] rejected = {
+                "acquireWakeLock",
+                "acquireWakeLock ",
+                "acquireWakeLock   ",
+                " acquireWakeLock *laun... WorkSource{10358}",
+                "AcquireWakeLock *laun... WorkSource{10358}",
+                "acquireWL",
+                "acquireWL ",
+                "acquireWL   ",
+                "updateWLWorkSource",
+                "updateWLWorkSource ",
+                "updateWLWorkSource   ",
+                "disable",
+                "disable disable",
+                "disable disab...",
+                "disable disab... /",
+                "disable disab... /   ",
+                "TRIM",
+                " trim"
+        };
+
+        for (String reason : rejected) {
+            assertFailure(
+                    HansWakeSourceClassifier.Failure.UNKNOWN_REASON,
+                    HansWakeSourceClassifier.classifyTerminal(reason, ""));
         }
     }
 

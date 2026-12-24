@@ -100,11 +100,37 @@ public final class HansWakeSourceClassifier {
             case "Watchdog":
             case "HansWatchDogBlocked":
             case "FreezerExempt":
+            case "OCDDump:used_class":
             case "resetAbnormalEnergySysApp":
+            case "trim":
+            case "User_Moving":
+            case "v1Tov2":
+            case "v2Tov1":
                 return Resolution.resolved(WakeSource.SYSTEM_SCENE);
             default:
+                if (isProxyWakeLockReason(reason)) {
+                    return Resolution.resolved(WakeSource.WAKE_LOCK);
+                }
                 return Resolution.failed(Failure.UNKNOWN_REASON);
         }
+    }
+
+    private static boolean isProxyWakeLockReason(String reason) {
+        return hasNonBlankSuffix(reason, "acquireWakeLock ")
+                || hasNonBlankSuffix(reason, "acquireWL ")
+                || hasNonBlankSuffix(reason, "updateWLWorkSource ")
+                || "disable disab... ".equals(reason)
+                || hasNonBlankSuffix(reason, "disable disab... /");
+    }
+
+    private static boolean hasNonBlankSuffix(String value, String prefix) {
+        if (!value.startsWith(prefix) || value.length() <= prefix.length()) {
+            return false;
+        }
+        for (int index = prefix.length(); index < value.length(); index++) {
+            if (!Character.isWhitespace(value.charAt(index))) return true;
+        }
+        return false;
     }
 
     public static boolean isModuleRecovery(String reason, String componentInfo) {

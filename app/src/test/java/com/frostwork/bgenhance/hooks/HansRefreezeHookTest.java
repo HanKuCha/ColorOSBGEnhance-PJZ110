@@ -99,6 +99,36 @@ public final class HansRefreezeHookTest {
     }
 
     @Test
+    public void proxyWakeLockDynamicReasonTracksRefreezeCycleAsWakeLock()
+            throws Throwable {
+        String reason = "acquireWakeLock *laun... WorkSource{10358}";
+        List<WakeSource> seenSources = new ArrayList<>();
+        RecordingDiagnostics diagnostics = new RecordingDiagnostics();
+        HansRefreezeHook hook = hook(
+                target -> timingDecision(target, 9_000L, false),
+                (target, source) -> {
+                    seenSources.add(source);
+                    return refreezeDecision(
+                            target, source, RefreezeMode.AFTER_WAKE, 15_000L, false);
+                },
+                diagnostics,
+                new HansRefreezeRegistry(8));
+        Fixture fixture = fixture(reason);
+
+        AtomicReference<Object> nestedTimingResult = new AtomicReference<>();
+        FakeChain frozen = FakeChain.calling(fixture.frozen, () -> {
+            FakeChain timing = FakeChain.returning(
+                    1_111L, null, UID, PACKAGE, 0, 0L, reason);
+            nestedTimingResult.set(hook.interceptTiming(timing));
+            return null;
+        });
+        assertNull(hook.interceptFrozenToMiddle(frozen));
+        assertEquals(Long.valueOf(15_000L), nestedTimingResult.get());
+        assertEquals(List.of(WakeSource.WAKE_LOCK), seenSources);
+        assertTrue(diagnostics.failures.isEmpty());
+    }
+
+    @Test
     public void masterOffRestoresOemRefreezeAfterAMessageWasConsumed() throws Throwable {
         assertConsumedMessageRecovery(RecoveryPolicy.MASTER_OFF);
     }

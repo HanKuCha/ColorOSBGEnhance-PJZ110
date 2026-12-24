@@ -441,6 +441,38 @@ public final class HansWakeHookTest {
     }
 
     @Test
+    public void proxyWakeLockDynamicReasonEvaluatesAsWakeLockWithoutFailOpen()
+            throws Throwable {
+        RecordingReporter reporter = new RecordingReporter();
+        List<WakeSource> seenSources = new ArrayList<>();
+        HansWakeHook hook = hook((target, source) -> {
+            seenSources.add(source);
+            return decision(
+                    target,
+                    source,
+                    blockedWake(WakeSource.WAKE_LOCK),
+                    true,
+                    true,
+                    false,
+                    1L,
+                    2L,
+                    0L,
+                    Map.of(PACKAGE, UID));
+        }, () -> 1_000L, reporter);
+        FakeChain terminal = terminalChain(
+                Boolean.TRUE,
+                true,
+                "acquireWakeLock *laun... WorkSource{10358}",
+                "");
+
+        assertEquals(Boolean.FALSE, hook.interceptTerminal(terminal));
+        assertEquals(0, terminal.proceedCalls());
+        assertEquals(List.of(WakeSource.WAKE_LOCK), seenSources);
+        assertEquals(1, reporter.records.size());
+        assertEquals(0, reporter.failOpenEvents.size());
+    }
+
+    @Test
     public void invalidKernelUidLeavesIndependentTerminalDecisionIntact() throws Throwable {
         AtomicInteger decisions = new AtomicInteger();
         RecordingReporter reporter = new RecordingReporter();
