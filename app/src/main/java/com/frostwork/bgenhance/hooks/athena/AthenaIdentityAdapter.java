@@ -48,11 +48,17 @@ public final class AthenaIdentityAdapter {
                 return Preparation.failed(PreparationStatus.MODEL_MISMATCH);
             }
 
+            AthenaProfileSpec profileSpec = matrix.profileSpec();
+            if (profileSpec == null) {
+                return Preparation.failed(PreparationStatus.MATRIX_UNAVAILABLE);
+            }
+            AthenaProfileSpec.AccessorSpec accessors = profileSpec.accessors();
+
             ProcessAccessors process = ProcessAccessors.create(processType);
             CandidateAccessors candidate = CandidateAccessors.create(
-                    processCandidateType, processType);
-            GroupAccessors group = GroupAccessors.create(groupType);
-            OwnerAccessors owner = OwnerAccessors.create(memoryOwnerType, matrix.profile());
+                    processCandidateType, processType, accessors);
+            GroupAccessors group = GroupAccessors.create(groupType, accessors);
+            OwnerAccessors owner = OwnerAccessors.create(memoryOwnerType, accessors);
             return Preparation.ready(new Prepared(
                     processType,
                     processCandidateType,
@@ -445,15 +451,24 @@ public final class AthenaIdentityAdapter {
             this.process = process;
         }
 
-        private static CandidateAccessors create(Class<?> type, Class<?> processType)
+        private static CandidateAccessors create(
+                Class<?> type,
+                Class<?> processType,
+                AthenaProfileSpec.AccessorSpec accessors)
                 throws NoSuchMethodException, InvalidAccessorException {
             return new CandidateAccessors(
-                    exactMethod(type, "h", String.class, Modifier.PUBLIC),
-                    exactMethod(type, "k", String.class, Modifier.PUBLIC),
-                    exactMethod(type, "i", int.class, Modifier.PUBLIC),
-                    exactMethod(type, "p", int.class, Modifier.PUBLIC),
-                    exactMethod(type, "q", int.class, Modifier.PUBLIC),
-                    exactMethod(type, "j", processType, Modifier.PUBLIC));
+                    exactMethod(type, accessors.candidatePackageMethod(),
+                            String.class, Modifier.PUBLIC),
+                    exactMethod(type, accessors.candidateProcessMethod(),
+                            String.class, Modifier.PUBLIC),
+                    exactMethod(type, accessors.candidatePidMethod(),
+                            int.class, Modifier.PUBLIC),
+                    exactMethod(type, accessors.candidateUidMethod(),
+                            int.class, Modifier.PUBLIC),
+                    exactMethod(type, accessors.candidateUserIdMethod(),
+                            int.class, Modifier.PUBLIC),
+                    exactMethod(type, accessors.candidateProcDetailMethod(),
+                            processType, Modifier.PUBLIC));
         }
     }
 
@@ -468,12 +483,16 @@ public final class AthenaIdentityAdapter {
             this.candidates = candidates;
         }
 
-        private static GroupAccessors create(Class<?> type)
+        private static GroupAccessors create(
+                Class<?> type, AthenaProfileSpec.AccessorSpec accessors)
                 throws NoSuchMethodException, InvalidAccessorException {
             return new GroupAccessors(
-                    exactMethod(type, "n", String.class, Modifier.PUBLIC),
-                    exactMethod(type, "y", int.class, Modifier.PUBLIC),
-                    exactMethod(type, "q", Map.class, Modifier.PUBLIC));
+                    exactMethod(type, accessors.groupPackageMethod(),
+                            String.class, Modifier.PUBLIC),
+                    exactMethod(type, accessors.groupUserIdMethod(),
+                            int.class, Modifier.PUBLIC),
+                    exactMethod(type, accessors.groupCandidatesMethod(),
+                            Map.class, Modifier.PUBLIC));
         }
     }
 
@@ -489,22 +508,23 @@ public final class AthenaIdentityAdapter {
         }
 
         private static OwnerAccessors create(
-                Class<?> ownerType, AthenaTerminalRuntime.AbiProfile profile)
+                Class<?> ownerType, AthenaProfileSpec.AccessorSpec accessors)
                 throws NoSuchFieldException, NoSuchMethodException, InvalidAccessorException {
-            if (profile == null || !profile.memoryOwnerClass().equals(ownerType.getName())) {
+            if (accessors == null
+                    || !accessors.memoryOwnerClass().equals(ownerType.getName())) {
                 throw new InvalidAccessorException();
             }
-            Field action = ownerType.getDeclaredField(profile.actionFieldName());
+            Field action = ownerType.getDeclaredField(accessors.actionFieldName());
             Class<?> actionType = action.getType();
             if (action.getDeclaringClass() != ownerType
                     || action.getModifiers() != (Modifier.PRIVATE | Modifier.FINAL)
-                    || !profile.actionFieldType().equals(actionType.getName())) {
+                    || !accessors.actionFieldType().equals(actionType.getName())) {
                 throw new InvalidAccessorException();
             }
             action.setAccessible(true);
 
-            Method actionCode = actionType.getMethod(profile.actionCodeMethodName());
-            if (!profile.actionCodeDeclaringClass().equals(
+            Method actionCode = actionType.getMethod(accessors.actionCodeMethodName());
+            if (!accessors.actionCodeDeclaringClass().equals(
                     actionCode.getDeclaringClass().getName())
                     || actionCode.getModifiers() != Modifier.PUBLIC
                     || actionCode.getReturnType() != int.class

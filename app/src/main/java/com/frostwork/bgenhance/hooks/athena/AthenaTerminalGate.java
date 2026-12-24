@@ -57,18 +57,25 @@ public final class AthenaTerminalGate {
     private final HookInstaller hookInstaller;
     private final AdapterPreparer adapterPreparer;
     private final MethodDeoptimizer methodDeoptimizer;
+    private final AthenaSourceContext sourceContext;
     private final ThreadLocal<Integer> memoryGuardScopeDepth = new ThreadLocal<>();
     private volatile Activation activation;
+    private volatile String resolvedProfileJson;
     private boolean installAttempted;
     private String installationStatus;
 
     public AthenaTerminalGate() {
+        this((AthenaSourceContext) null);
+    }
+
+    public AthenaTerminalGate(AthenaSourceContext sourceContext) {
         this(
                 AthenaTerminalGate::decide,
                 new DefaultDiagnosticsRecorder(),
                 AthenaTerminalGate::installHook,
                 AthenaIdentityAdapter::prepare,
-                HookUtils::deoptimize);
+                HookUtils::deoptimize,
+                sourceContext);
     }
 
     AthenaTerminalGate(
@@ -77,6 +84,22 @@ public final class AthenaTerminalGate {
             HookInstaller hookInstaller,
             AdapterPreparer adapterPreparer,
             MethodDeoptimizer methodDeoptimizer) {
+        this(
+                decisionResolver,
+                diagnosticsRecorder,
+                hookInstaller,
+                adapterPreparer,
+                methodDeoptimizer,
+                null);
+    }
+
+    AthenaTerminalGate(
+            DecisionResolver decisionResolver,
+            DiagnosticsRecorder diagnosticsRecorder,
+            HookInstaller hookInstaller,
+            AdapterPreparer adapterPreparer,
+            MethodDeoptimizer methodDeoptimizer,
+            AthenaSourceContext sourceContext) {
         this.decisionResolver = Objects.requireNonNull(
                 decisionResolver, "decisionResolver");
         this.diagnosticsRecorder = Objects.requireNonNull(
@@ -85,6 +108,7 @@ public final class AthenaTerminalGate {
         this.adapterPreparer = Objects.requireNonNull(adapterPreparer, "adapterPreparer");
         this.methodDeoptimizer = Objects.requireNonNull(
                 methodDeoptimizer, "methodDeoptimizer");
+        this.sourceContext = sourceContext;
     }
 
     AthenaTerminalGate(
@@ -97,16 +121,21 @@ public final class AthenaTerminalGate {
                 diagnosticsRecorder,
                 AthenaTerminalGate::installHook,
                 AthenaIdentityAdapter::prepare,
-                method -> true);
+                method -> true,
+                null);
         this.activation = new Activation(
                 Objects.requireNonNull(adapter, "adapter"), active);
     }
 
     public static List<FeatureHook> featureHooks() {
-        return new AthenaTerminalGate().targetHooks();
+        return featureHooks(null);
     }
 
-    List<FeatureHook> targetHooks() {
+    public static List<FeatureHook> featureHooks(AthenaSourceContext sourceContext) {
+        return new AthenaTerminalGate(sourceContext).targetHooks();
+    }
+
+    public List<FeatureHook> targetHooks() {
         return Collections.unmodifiableList(Arrays.asList(
                 new TargetHook(this, HookTargetIds.ATHENA_PERIODIC,
                         ModuleSettings.KEY_PERIODIC),
@@ -114,6 +143,10 @@ public final class AthenaTerminalGate {
                 new TargetHook(this, HookTargetIds.TOURNAMENT,
                         ModuleSettings.KEY_TOURNAMENT),
                 new TargetHook(this, HookTargetIds.MEMORY_GUARD_DISPATCH, "")));
+    }
+
+    public String resolvedProfileJson() {
+        return resolvedProfileJson;
     }
 
     public synchronized void shutdown() {
@@ -137,9 +170,10 @@ public final class AthenaTerminalGate {
 
     private String installFresh(ClassLoader loader) {
         activation = null;
+        resolvedProfileJson = null;
 
         AthenaTerminalRuntime.CapabilityMatrix matrix =
-                AthenaTerminalRuntime.inspect(loader);
+                AthenaTerminalRuntime.inspect(loader, sourceContext);
         if (!matrix.allAvailable()) return unavailableStatus(matrix);
 
         AthenaIdentityAdapter.Preparation preparation = adapterPreparer.prepare(matrix);
@@ -170,12 +204,15 @@ public final class AthenaTerminalGate {
             sharedMethods.add(method);
         }
 
-        ArrayList<Method> callerMethods = new ArrayList<>();
-        for (AthenaTerminalRuntime.DirectCaller caller
-                : AthenaTerminalRuntime.DirectCaller.values()) {
-            Method method = validatedCaller(matrix, caller);
+        List<AthenaTerminalRuntime.CallerEntry> callerEntries = matrix.callerEntries();
+        if (callerEntries.isEmpty()) {
+            return "FAILED_FAIL_OPEN:CALLER_UNAVAILABLE=NONE";
+        }
+        ArrayList<Method> callerMethods = new ArrayList<>(callerEntries.size());
+        for (AthenaTerminalRuntime.CallerEntry callerEntry : callerEntries) {
+            Method method = validatedCaller(callerEntry);
             if (method == null) {
-                return "FAILED_FAIL_OPEN:CALLER_UNAVAILABLE=" + caller.name();
+                return "FAILED_FAIL_OPEN:CALLER_UNAVAILABLE=" + callerEntry.label();
             }
             callerMethods.add(method);
         }
@@ -216,22 +253,28 @@ public final class AthenaTerminalGate {
                     + error.getClass().getSimpleName();
         }
 
-        AthenaTerminalRuntime.DirectCaller[] callers =
-                AthenaTerminalRuntime.DirectCaller.values();
-        for (int index = 0; index < callers.length; index++) {
-            AthenaTerminalRuntime.DirectCaller caller = callers[index];
+        for (int index = 0; index < callerEntries.size(); index++) {
+            AthenaTerminalRuntime.CallerEntry callerEntry = callerEntries.get(index);
             try {
                 if (!methodDeoptimizer.deoptimize(callerMethods.get(index))) {
-                    return "FAILED_FAIL_OPEN:DEOPTIMIZE=" + caller.name();
+                    return "FAILED_FAIL_OPEN:DEOPTIMIZE=" + callerEntry.label();
                 }
             } catch (Throwable error) {
-                return "FAILED_FAIL_OPEN:DEOPTIMIZATION=" + caller.name();
+                return "FAILED_FAIL_OPEN:DEOPTIMIZATION=" + callerEntry.label();
             }
         }
+        resolvedProfileJson = matrix.encodedProfileJsonOrNull();
         candidate.active = true;
-        return sharedMethods.isEmpty()
-                ? "INSTALLED:terminals=6,deopt=11"
-                : "INSTALLED:terminals=6,deopt=11,shared=" + sharedMethods.size();
+        StringBuilder status = new StringBuilder("INSTALLED:");
+        if (matrix.isDynamic()) {
+            status.append("profile=").append(matrix.profileId()).append(',');
+        }
+        status.append("terminals=").append(terminalMethods.size())
+                .append(",deopt=").append(callerMethods.size());
+        if (!sharedMethods.isEmpty()) {
+            status.append(",shared=").append(sharedMethods.size());
+        }
+        return status.toString();
     }
 
     Object interceptPeriodicSingle(XposedInterface.Chain chain) throws Throwable {
@@ -766,12 +809,10 @@ public final class AthenaTerminalGate {
                 ? method : null;
     }
 
-    private static Method validatedCaller(
-            AthenaTerminalRuntime.CapabilityMatrix matrix,
-            AthenaTerminalRuntime.DirectCaller caller) {
-        Method method = matrix.callerMethodOrNull(caller);
-        return method != null && matrix.matches(caller, method)
-                ? method : null;
+    private static Method validatedCaller(AthenaTerminalRuntime.CallerEntry callerEntry) {
+        if (callerEntry == null) return null;
+        Method method = callerEntry.methodOrNull();
+        return method != null && callerEntry.matches(method) ? method : null;
     }
 
     private static String unavailableStatus(
@@ -785,10 +826,8 @@ public final class AthenaTerminalGate {
             }
         }
         if (!lookupFailed) {
-            for (AthenaTerminalRuntime.DirectCaller caller
-                    : AthenaTerminalRuntime.DirectCaller.values()) {
-                if (matrix.callerStatus(caller)
-                        == AthenaTerminalRuntime.Status.LOOKUP_FAILED) {
+            for (AthenaTerminalRuntime.CallerEntry caller : matrix.callerEntries()) {
+                if (caller.status() == AthenaTerminalRuntime.Status.LOOKUP_FAILED) {
                     lookupFailed = true;
                     break;
                 }
