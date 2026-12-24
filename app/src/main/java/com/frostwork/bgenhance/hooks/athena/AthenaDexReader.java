@@ -833,7 +833,7 @@ final class AthenaDexReader {
 
         FieldRef ref() { return ref; }
         int accessFlags() { return accessFlags; }
-        int javaModifiers() { return accessFlags & 0xFFFF; }
+        int javaModifiers() { return accessFlags & 0x1FFF; }
     }
 
     static final class DexMethod {
@@ -852,7 +852,13 @@ final class AthenaDexReader {
         DexImage image() { return image; }
         MethodRef ref() { return ref; }
         int accessFlags() { return accessFlags; }
-        int javaModifiers() { return accessFlags & 0xFFFF; }
+        int javaModifiers() {
+            int mods = accessFlags & 0x1FFF;
+            if ((accessFlags & 0x20000) != 0) {
+                mods |= java.lang.reflect.Modifier.SYNCHRONIZED;
+            }
+            return mods;
+        }
         int codeOff() { return codeOff; }
 
         CodeSummary scanCode() throws DexFormatException {
