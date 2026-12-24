@@ -14,11 +14,13 @@ import com.android.server.hans.scene.HansSceneManager;
 import com.frostwork.bgenhance.hooks.hans.HansFastFreezeRuntime.Capability;
 import com.frostwork.bgenhance.hooks.hans.HansFastFreezeRuntime.CapabilityMatrix;
 import com.frostwork.bgenhance.hooks.hans.HansFastFreezeRuntime.Status;
+import com.frostwork.bgenhance.testing.InMemoryFixtureClassLoader;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import org.junit.Test;
 
@@ -164,6 +166,95 @@ public final class HansFastFreezeRuntimeTest {
             assertNull(matrix.methodOrNull(capability));
         }
     }
+
+    @Test
+    public void supportsColorOs17FastFreezeEnterSignatureAndRejectsDecoys() throws Exception {
+        ClassLoader loader = colorOs17CgroupLoader(COLOROS17_CGROUP_WITH_DECOYS);
+        CapabilityMatrix matrix = HansFastFreezeRuntime.inspect(loader);
+
+        assertTrue(matrix.summary(), matrix.allAvailable());
+        Class<?> cgroup = Class.forName(HansFastFreezeRuntime.CGROUP_CLASS, false, loader);
+        Method terminal = matrix.methodOrNull(Capability.FAST_FREEZE_V2_TERMINAL);
+        assertNotNull(terminal);
+        assertEquals(cgroup, terminal.getDeclaringClass());
+        assertEquals("fastFreezeEnter", terminal.getName());
+        assertEquals(void.class, terminal.getReturnType());
+        assertArrayEquals(
+                new Class<?>[]{int.class, String.class},
+                terminal.getParameterTypes());
+
+        int matches = 0;
+        for (Method candidate : cgroup.getDeclaredMethods()) {
+            if (HansFastFreezeRuntime.matches(
+                    Capability.FAST_FREEZE_V2_TERMINAL, candidate)) {
+                matches++;
+                assertEquals(terminal, candidate);
+            }
+        }
+        assertEquals(1, matches);
+        assertFalse(HansFastFreezeRuntime.matches(
+                Capability.FAST_FREEZE_V2_TERMINAL,
+                cgroup.getDeclaredMethod("fastFreezeEnter", int.class)));
+        assertFalse(HansFastFreezeRuntime.matches(
+                Capability.FAST_FREEZE_V2_TERMINAL,
+                cgroup.getDeclaredMethod("fastFreezeEnter", int.class, CharSequence.class)));
+        assertFalse(HansFastFreezeRuntime.matches(
+                Capability.FAST_FREEZE_V2_TERMINAL,
+                cgroup.getDeclaredMethod("fastFreezeEnter", Integer.class, String.class)));
+        assertFalse(HansFastFreezeRuntime.matches(
+                Capability.FAST_FREEZE_V2_TERMINAL,
+                cgroup.getDeclaredMethod("fastFreezeEnter", long.class, String.class)));
+    }
+
+    @Test
+    public void fallsBackToModernTerminalWhenLegacySignatureIsInvalidAndFailsOpenOtherwise() {
+        ClassLoader fallbackLoader = colorOs17CgroupLoader(
+                "package com.android.server.hans.freeze;\n"
+                        + "public class HansCGroup {\n"
+                        + "    public boolean FastFreezeEnter(int uid) { return false; }\n"
+                        + "    public void fastFreezeEnter(int uid, String reason) {}\n"
+                        + "}\n");
+        CapabilityMatrix fallbackMatrix = HansFastFreezeRuntime.inspect(fallbackLoader);
+        assertEquals(Status.AVAILABLE,
+                fallbackMatrix.status(Capability.FAST_FREEZE_V2_TERMINAL));
+        assertEquals("fastFreezeEnter",
+                fallbackMatrix.methodOrNull(Capability.FAST_FREEZE_V2_TERMINAL).getName());
+
+        ClassLoader invalidOnlyLoader = colorOs17CgroupLoader(
+                "package com.android.server.hans.freeze;\n"
+                        + "public class HansCGroup {\n"
+                        + "    public static void fastFreezeEnter(int uid, String reason) {}\n"
+                        + "}\n");
+        CapabilityMatrix invalidMatrix = HansFastFreezeRuntime.inspect(invalidOnlyLoader);
+        assertFalse(invalidMatrix.allAvailable());
+        assertEquals(Status.INVALID_SIGNATURE,
+                invalidMatrix.status(Capability.FAST_FREEZE_V2_TERMINAL));
+
+        ClassLoader missingLoader = colorOs17CgroupLoader(
+                "package com.android.server.hans.freeze;\n"
+                        + "public class HansCGroup {}\n");
+        CapabilityMatrix missingMatrix = HansFastFreezeRuntime.inspect(missingLoader);
+        assertFalse(missingMatrix.allAvailable());
+        assertEquals(Status.MISSING_METHOD,
+                missingMatrix.status(Capability.FAST_FREEZE_V2_TERMINAL));
+    }
+
+    private static ClassLoader colorOs17CgroupLoader(String source) {
+        return InMemoryFixtureClassLoader.compile(
+                HansSceneManager.class.getClassLoader(),
+                Map.of(HansFastFreezeRuntime.CGROUP_CLASS, source),
+                Set.of(HansFastFreezeRuntime.CGROUP_CLASS));
+    }
+
+    private static final String COLOROS17_CGROUP_WITH_DECOYS =
+            "package com.android.server.hans.freeze;\n"
+                    + "public class HansCGroup {\n"
+                    + "    public void fastFreezeEnter(int uid, String reason) {}\n"
+                    + "    public static void fastFreezeEnter(Integer uid, String reason) {}\n"
+                    + "    public boolean fastFreezeEnter(long uid, String reason) { return false; }\n"
+                    + "    public void fastFreezeEnter(int uid, CharSequence reason) {}\n"
+                    + "    public void fastFreezeEnter(int uid) {}\n"
+                    + "}\n";
 
     @Test
     public void summaryContainsEveryCapabilityAndStatusIsComplete() {

@@ -49,12 +49,9 @@ public final class HansFastFreezeRuntime {
                 "fastFreezeAppList",
                 ArrayList.class,
                 SparseArray.class));
-        entries.put(Capability.FAST_FREEZE_V2_TERMINAL, resolve(
+        entries.put(
                 Capability.FAST_FREEZE_V2_TERMINAL,
-                cgroup,
-                "FastFreezeEnter",
-                void.class,
-                int.class));
+                resolveFastFreezeV2Terminal(cgroup));
         return new CapabilityMatrix(entries);
     }
 
@@ -91,9 +88,11 @@ public final class HansFastFreezeRuntime {
                 return CGROUP_CLASS.equals(owner)
                         && Modifier.isPublic(method.getModifiers())
                         && !Modifier.isStatic(method.getModifiers())
-                        && method.getName().equals("FastFreezeEnter")
                         && method.getReturnType() == void.class
-                        && types(parameters, int.class);
+                        && ((method.getName().equals("FastFreezeEnter")
+                                && types(parameters, int.class))
+                        || (method.getName().equals("fastFreezeEnter")
+                                && types(parameters, int.class, String.class)));
             case PACKAGE_ACCESS:
             default:
                 return false;
@@ -116,6 +115,35 @@ public final class HansFastFreezeRuntime {
         } catch (LinkageError | RuntimeException error) {
             return new Entry(Status.LOOKUP_FAILED, null);
         }
+    }
+
+    private static Entry resolveFastFreezeV2Terminal(ClassLookup cgroup) {
+        Status ownerStatus = classStatus(cgroup);
+        if (ownerStatus != Status.AVAILABLE) return new Entry(ownerStatus, null);
+        Entry legacy = resolve(
+                Capability.FAST_FREEZE_V2_TERMINAL,
+                cgroup,
+                "FastFreezeEnter",
+                void.class,
+                int.class);
+        if (legacy.status == Status.AVAILABLE) return legacy;
+        Entry modern = resolve(
+                Capability.FAST_FREEZE_V2_TERMINAL,
+                cgroup,
+                "fastFreezeEnter",
+                void.class,
+                int.class,
+                String.class);
+        if (modern.status == Status.AVAILABLE) return modern;
+        if (legacy.status == Status.LOOKUP_FAILED
+                || modern.status == Status.LOOKUP_FAILED) {
+            return new Entry(Status.LOOKUP_FAILED, null);
+        }
+        if (legacy.status == Status.INVALID_SIGNATURE
+                || modern.status == Status.INVALID_SIGNATURE) {
+            return new Entry(Status.INVALID_SIGNATURE, null);
+        }
+        return new Entry(Status.MISSING_METHOD, null);
     }
 
     private static Entry resolve(

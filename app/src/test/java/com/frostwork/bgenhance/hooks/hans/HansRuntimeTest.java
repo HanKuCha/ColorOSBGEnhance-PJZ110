@@ -15,10 +15,12 @@ import com.android.server.hans.freeze.HansCGroup;
 import com.frostwork.bgenhance.hooks.hans.HansRuntime.Capability;
 import com.frostwork.bgenhance.hooks.hans.HansRuntime.CapabilityMatrix;
 import com.frostwork.bgenhance.hooks.hans.HansRuntime.Status;
+import com.frostwork.bgenhance.testing.InMemoryFixtureClassLoader;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.EnumSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import org.junit.Test;
 
@@ -218,6 +220,81 @@ public final class HansRuntimeTest {
         assertFalse(HansRuntime.matches(
                 Capability.FAST_FREEZE_V2_PATH, wrongReturnFastV2));
     }
+
+    @Test
+    public void detectsColorOs17FastFreezeEnterAsUncoveredAndRejectsDecoys() throws Exception {
+        String cgroupClass = "com.android.server.hans.freeze.HansCGroup";
+        ClassLoader loader = InMemoryFixtureClassLoader.compile(
+                OplusHansPackage.class.getClassLoader(),
+                Map.of(cgroupClass, COLOROS17_CGROUP_WITH_DECOYS),
+                Set.of(cgroupClass));
+
+        CapabilityMatrix matrix = HansRuntime.inspect(loader);
+        assertFalse(matrix.allAvailable());
+        assertEquals(Status.AVAILABLE, matrix.status(Capability.FREEZE_GATE));
+        assertEquals(Status.AVAILABLE, matrix.status(Capability.UNFREEZE_GATE));
+        assertEquals(Status.DETECTED_UNCOVERED, matrix.status(Capability.FAST_FREEZE_V2_PATH));
+        assertNull(matrix.methodOrNull(Capability.FAST_FREEZE_V2_PATH));
+
+        Class<?> cgroup = Class.forName(cgroupClass, false, loader);
+        int matches = 0;
+        for (Method candidate : cgroup.getDeclaredMethods()) {
+            if (HansRuntime.matches(Capability.FAST_FREEZE_V2_PATH, candidate)) {
+                matches++;
+                assertEquals("fastFreezeEnter", candidate.getName());
+                assertArrayEquals(
+                        new Class<?>[]{int.class, String.class},
+                        candidate.getParameterTypes());
+            }
+        }
+        assertEquals(1, matches);
+    }
+
+    @Test
+    public void reportsInvalidAndMissingColorOs17FastFreezeV2Path() {
+        String cgroupClass = "com.android.server.hans.freeze.HansCGroup";
+        ClassLoader invalidLoader = InMemoryFixtureClassLoader.compile(
+                OplusHansPackage.class.getClassLoader(),
+                Map.of(cgroupClass,
+                        "package com.android.server.hans.freeze;\n"
+                                + "import com.android.server.hans.OplusHansPackage;\n"
+                                + "public class HansCGroup {\n"
+                                + "    public boolean hansFreezeLocked(OplusHansPackage p, String f) { return true; }\n"
+                                + "    public boolean hansUnfreezeLocked(OplusHansPackage p, String r, String c) { return true; }\n"
+                                + "    public static void fastFreezeEnter(int uid, String reason) {}\n"
+                                + "}\n"),
+                Set.of(cgroupClass));
+        CapabilityMatrix invalidMatrix = HansRuntime.inspect(invalidLoader);
+        assertEquals(Status.INVALID_SIGNATURE,
+                invalidMatrix.status(Capability.FAST_FREEZE_V2_PATH));
+
+        ClassLoader missingLoader = InMemoryFixtureClassLoader.compile(
+                OplusHansPackage.class.getClassLoader(),
+                Map.of(cgroupClass,
+                        "package com.android.server.hans.freeze;\n"
+                                + "import com.android.server.hans.OplusHansPackage;\n"
+                                + "public class HansCGroup {\n"
+                                + "    public boolean hansFreezeLocked(OplusHansPackage p, String f) { return true; }\n"
+                                + "    public boolean hansUnfreezeLocked(OplusHansPackage p, String r, String c) { return true; }\n"
+                                + "}\n"),
+                Set.of(cgroupClass));
+        CapabilityMatrix missingMatrix = HansRuntime.inspect(missingLoader);
+        assertEquals(Status.MISSING_METHOD,
+                missingMatrix.status(Capability.FAST_FREEZE_V2_PATH));
+    }
+
+    private static final String COLOROS17_CGROUP_WITH_DECOYS =
+            "package com.android.server.hans.freeze;\n"
+                    + "import com.android.server.hans.OplusHansPackage;\n"
+                    + "public class HansCGroup {\n"
+                    + "    public boolean hansFreezeLocked(OplusHansPackage p, String f) { return true; }\n"
+                    + "    public boolean hansUnfreezeLocked(OplusHansPackage p, String r, String c) { return true; }\n"
+                    + "    public void fastFreezeEnter(int uid, String reason) {}\n"
+                    + "    public static void fastFreezeEnter(Integer uid, String reason) {}\n"
+                    + "    public boolean fastFreezeEnter(long uid, String reason) { return false; }\n"
+                    + "    public void fastFreezeEnter(int uid, CharSequence reason) {}\n"
+                    + "    public void fastFreezeEnter(int uid) {}\n"
+                    + "}\n";
 
     @Test
     public void blockedClassLoaderReturnsSafeUnsupportedMatrix() {

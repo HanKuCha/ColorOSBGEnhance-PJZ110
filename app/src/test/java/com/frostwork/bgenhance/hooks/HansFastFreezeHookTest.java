@@ -15,6 +15,7 @@ import com.frostwork.bgenhance.HookEvent;
 import com.frostwork.bgenhance.HookTargetIds;
 import com.frostwork.bgenhance.HookUtils;
 import com.frostwork.bgenhance.hooks.hans.HansObjectAdapter;
+import com.frostwork.bgenhance.testing.InMemoryFixtureClassLoader;
 import com.frostwork.bgenhance.residency.decision.DecisionDisposition;
 import com.frostwork.bgenhance.residency.decision.DecisionReason;
 import com.frostwork.bgenhance.residency.decision.FreezeContext;
@@ -35,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.BeforeClass;
@@ -72,6 +74,33 @@ public final class HansFastFreezeHookTest {
                 deoptimizer.methods.get(0).getModifiers()));
         assertEquals("enterFastFreezer", deoptimizer.methods.get(1).getName());
         assertEquals(HookTargetIds.HANS_FAST_FREEZE_DISPATCH, hook.hookTargetId());
+    }
+
+    @Test
+    public void installSucceedsWithColorOs17FastFreezeEnterTerminal() {
+        String cgroupClass = "com.android.server.hans.freeze.HansCGroup";
+        ClassLoader loader = InMemoryFixtureClassLoader.compile(
+                HansSceneManager.class.getClassLoader(),
+                Map.of(cgroupClass,
+                        "package com.android.server.hans.freeze;\n"
+                                + "public class HansCGroup {\n"
+                                + "    public void fastFreezeEnter(int uid, String reason) {}\n"
+                                + "}\n"),
+                Set.of(cgroupClass));
+        ExactInstaller installer = new ExactInstaller();
+        RecordingDeoptimizer deoptimizer = new RecordingDeoptimizer(true, true);
+        HansFastFreezeHook hook = new HansFastFreezeHook(
+                target -> null,
+                new RecordingDiagnostics(),
+                installer,
+                deoptimizer);
+
+        assertEquals(
+                "INSTALLED:entry=1,candidates=1,terminal=verified,deopt=2",
+                hook.install(loader));
+        assertEquals(2, installer.calls.get());
+        assertEquals(List.of(1, 1), installer.matches);
+        assertEquals(2, deoptimizer.methods.size());
     }
 
     @Test
