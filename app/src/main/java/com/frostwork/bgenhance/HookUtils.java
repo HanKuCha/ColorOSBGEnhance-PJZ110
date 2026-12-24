@@ -30,9 +30,47 @@ public final class HookUtils {
     private static final List<XposedInterface.HookHandle> HANDLES = new CopyOnWriteArrayList<>();
     private static final ConcurrentHashMap<String, Field> FIELD_CACHE = new ConcurrentHashMap<>();
     private static volatile XposedModule sModule;
+    private static volatile String sCurrentTargetId;
+    private static volatile HotReloadSession sHotReloadSession;
 
     public static void initialize(XposedModule module) {
         sModule = module;
+    }
+
+    public static void shutdown() {
+        sModule = null;
+        sCurrentTargetId = null;
+        sHotReloadSession = null;
+        FIELD_CACHE.clear();
+    }
+
+    static void resetForTests() {
+        shutdown();
+        rollbackTo(0);
+    }
+
+    static String pushTargetId(String targetId) {
+        String previous = sCurrentTargetId;
+        sCurrentTargetId = targetId;
+        return previous;
+    }
+
+    static void popTargetId(String previous) {
+        sCurrentTargetId = previous;
+    }
+
+    static HotReloadSession beginHotReload(List<XposedInterface.HookHandle> oldHandles) {
+        HotReloadSession session = new HotReloadSession(oldHandles);
+        sHotReloadSession = session;
+        return session;
+    }
+
+    static String buildHookId(String targetId, Method method) {
+        String methodId = method.getDeclaringClass().getName()
+                + '#' + method.getName() + descriptor(method);
+        return targetId == null || targetId.isEmpty()
+                ? methodId
+                : targetId + ':' + methodId;
     }
 
     public static int hookMatching(String className, ClassLoader loader,
@@ -49,13 +87,39 @@ public final class HookUtils {
             throw new HookInstallationException(
                     "target class lookup failed " + className, t);
         }
+        String targetId = sCurrentTargetId;
+        boolean api102 = supportsHookId(module);
         return hookDeclaredMethods(
                 target,
                 matcher,
                 hooker,
-                (method, interceptor) -> module.hook(method)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(interceptor));
+                (method, interceptor) -> installMethodHook(
+                        module, targetId, method, interceptor, api102));
+    }
+
+    static XposedInterface.HookHandle installMethodHook(
+            XposedInterface xposed,
+            String targetId,
+            Method method,
+            XposedInterface.Hooker interceptor,
+            boolean api102) {
+        String hookId = buildHookId(targetId, method);
+        HotReloadSession session = sHotReloadSession;
+        if (api102 && session != null) {
+            XposedInterface.HookHandle replaced =
+                    session.replaceMatchingOrNull(method, hookId, interceptor);
+            if (replaced != null) return replaced;
+        }
+        XposedInterface.HookBuilder builder = xposed.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE);
+        if (api102) {
+            builder = builder.setId(hookId);
+        }
+        return builder.intercept(interceptor);
+    }
+
+    private static boolean supportsHookId(XposedModule module) {
+        return module != null && module.getApiVersion() >= XposedInterface.API_102;
     }
 
     static int hookDeclaredMethods(
@@ -223,5 +287,60 @@ public final class HookUtils {
             }
         }
         return null;
+    }
+
+    static final class HotReloadSession {
+        private final List<XposedInterface.HookHandle> remaining = new ArrayList<>();
+        private boolean finished;
+
+        HotReloadSession(List<XposedInterface.HookHandle> oldHandles) {
+            if (oldHandles != null) {
+                for (XposedInterface.HookHandle handle : oldHandles) {
+                    if (handle != null) remaining.add(handle);
+                }
+            }
+        }
+
+        synchronized XposedInterface.HookHandle replaceMatchingOrNull(
+                Method method, String hookId, XposedInterface.Hooker hooker) {
+            if (finished || method == null || hookId == null) return null;
+            for (int index = 0; index < remaining.size(); index++) {
+                XposedInterface.HookHandle candidate = remaining.get(index);
+                if (!method.equals(candidate.getExecutable())) continue;
+                String candidateId;
+                try {
+                    candidateId = candidate.getId();
+                } catch (Throwable ignored) {
+                    continue;
+                }
+                if (!hookId.equals(candidateId)) continue;
+                XposedInterface.HookHandle replaced = candidate.replaceHook(hooker);
+                if (replaced == null) {
+                    throw new IllegalStateException("replaceHook returned null handle");
+                }
+                remaining.remove(index);
+                return replaced;
+            }
+            return null;
+        }
+
+        synchronized int finish() {
+            if (finished) return 0;
+            finished = true;
+            if (sHotReloadSession == this) sHotReloadSession = null;
+            int unhooked = 0;
+            for (XposedInterface.HookHandle stale : remaining) {
+                try {
+                    stale.unhook();
+                    unhooked++;
+                } catch (Throwable error) {
+                    safeLogWarning(
+                            "stale hook unhook failed handle=" + handleIdentity(stale)
+                                    + ": " + error);
+                }
+            }
+            remaining.clear();
+            return unhooked;
+        }
     }
 }

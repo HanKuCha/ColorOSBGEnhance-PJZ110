@@ -26,12 +26,15 @@ public final class FeatureRegistry {
         Throwable installError = null;
         synchronized (INSTALL_LOCK) {
             int checkpoint = HookUtils.installationCheckpoint();
+            String previousTargetId = HookUtils.pushTargetId(hookTargetId);
             try {
                 status = hook.install(classLoader);
                 if (status == null) status = "UNKNOWN";
             } catch (Throwable t) {
                 status = "FAILED_FAIL_OPEN:" + t.getClass().getSimpleName();
                 installError = t;
+            } finally {
+                HookUtils.popTargetId(previousTargetId);
             }
             if (status.startsWith("INSTALLED")) {
                 INSTALLED_HOOKS.put(hookTargetId, hook);
