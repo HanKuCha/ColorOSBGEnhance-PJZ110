@@ -95,6 +95,8 @@ public final class AthenaIdentityAdapter {
         WRONG_RUNTIME_TYPE,
         INVALID_PACKAGE,
         INVALID_UID,
+        INVALID_PID,
+        INVALID_PROCESS,
         USER_ID_CONFLICT,
         OBJECT_CONFLICT,
         EMPTY_GROUP,
@@ -188,6 +190,20 @@ public final class AthenaIdentityAdapter {
             } catch (ReflectiveOperationException | RuntimeException error) {
                 return IdentityResolution.failed(Failure.REFLECTION_FAILED);
             }
+        }
+
+        public IdentityResolution resolveScalar(
+                int pid, int uid, String processName, String packageName) {
+            if (pid <= 0) return IdentityResolution.failed(Failure.INVALID_PID);
+            if (uid < 0) return IdentityResolution.failed(Failure.INVALID_UID);
+            if (!isPlausiblePackageName(packageName)) {
+                return IdentityResolution.failed(Failure.INVALID_PACKAGE);
+            }
+            if (!isNonBlank(processName)) {
+                return IdentityResolution.failed(Failure.INVALID_PROCESS);
+            }
+            return IdentityResolution.resolved(new Identity(
+                    packageName, uid, pid, processName));
         }
 
         public IdentityResolution resolveCandidate(Object value) {
@@ -524,6 +540,27 @@ public final class AthenaIdentityAdapter {
         }
         method.setAccessible(true);
         return method;
+    }
+
+    private static boolean isPlausiblePackageName(String value) {
+        if (value == null || value.isEmpty()) return false;
+        if (value.charAt(0) == '.' || value.charAt(value.length() - 1) == '.') {
+            return false;
+        }
+        boolean hasDot = false;
+        boolean previousDot = false;
+        for (int index = 0; index < value.length(); index++) {
+            char ch = value.charAt(index);
+            if (Character.isWhitespace(ch)) return false;
+            if (ch == '.') {
+                if (previousDot) return false;
+                hasDot = true;
+                previousDot = true;
+            } else {
+                previousDot = false;
+            }
+        }
+        return hasDot;
     }
 
     private static boolean isNonBlank(String value) {

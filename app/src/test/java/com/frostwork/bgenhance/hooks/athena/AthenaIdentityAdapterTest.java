@@ -47,6 +47,52 @@ public final class AthenaIdentityAdapterTest {
     }
 
     @Test
+    public void resolveScalarValidatesTupleWithoutRestrictingCustomProcessNames() {
+        AthenaIdentityAdapter.Prepared adapter = prepared();
+
+        assertIdentity(
+                adapter.resolveScalar(PID, UID, PACKAGE, PACKAGE),
+                PACKAGE,
+                UID,
+                PID);
+        assertIdentity(
+                adapter.resolveScalar(PID, UID, PACKAGE + ":worker", PACKAGE),
+                PACKAGE,
+                UID,
+                PID);
+        assertIdentity(
+                adapter.resolveScalar(PID, UID, "com.custom.push", PACKAGE),
+                PACKAGE,
+                UID,
+                PID);
+
+        assertFailure(
+                adapter.resolveScalar(0, UID, PACKAGE, PACKAGE),
+                AthenaIdentityAdapter.Failure.INVALID_PID);
+        assertFailure(
+                adapter.resolveScalar(-1, UID, PACKAGE, PACKAGE),
+                AthenaIdentityAdapter.Failure.INVALID_PID);
+        assertFailure(
+                adapter.resolveScalar(PID, -1, PACKAGE, PACKAGE),
+                AthenaIdentityAdapter.Failure.INVALID_UID);
+
+        for (String badPackage : new String[]{
+                null, "", "   ", "detail", "com.example bad",
+                ".com.example", "com.example.", "com..example"}) {
+            assertFailure(
+                    adapter.resolveScalar(PID, UID, PACKAGE, badPackage),
+                    AthenaIdentityAdapter.Failure.INVALID_PACKAGE);
+        }
+
+        assertFailure(
+                adapter.resolveScalar(PID, UID, null, PACKAGE),
+                AthenaIdentityAdapter.Failure.INVALID_PROCESS);
+        assertFailure(
+                adapter.resolveScalar(PID, UID, "   ", PACKAGE),
+                AthenaIdentityAdapter.Failure.INVALID_PROCESS);
+    }
+
+    @Test
     public void invalidUidPackageUserAndRuntimeTypesFailOpen() {
         AthenaIdentityAdapter.Prepared adapter = prepared();
 
