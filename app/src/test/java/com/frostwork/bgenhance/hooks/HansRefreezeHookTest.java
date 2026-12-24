@@ -63,6 +63,66 @@ public final class HansRefreezeHookTest {
     }
 
     @Test
+    public void shutdownUnregistersListenerStopsExecutorAndNeverSpawnsFallbackThread()
+            throws Exception {
+        AtomicInteger registered = new AtomicInteger();
+        AtomicInteger unregistered = new AtomicInteger();
+        AtomicInteger executorShutdowns = new AtomicInteger();
+        AtomicInteger executorAwaits = new AtomicInteger();
+        HansRefreezeHook.RecoveryExecutor executor = new HansRefreezeHook.RecoveryExecutor() {
+            @Override public boolean execute(Runnable runnable) { return true; }
+            @Override public boolean schedule(Runnable runnable, long delayMs) { return true; }
+            @Override public void shutdown() { executorShutdowns.incrementAndGet(); }
+            @Override public boolean awaitTermination(long timeoutMs) {
+                executorAwaits.incrementAndGet();
+                return true;
+            }
+        };
+        HansRefreezeHook hook = new HansRefreezeHook(
+                target -> timingDecision(target, 9_000L, false),
+                (target, source) -> refreezeDecision(
+                        target, source, RefreezeMode.DISABLED, 0L, false),
+                new RecordingDiagnostics(),
+                new HansRefreezeRegistry(8),
+                (className, loader, matcher, hooker) -> 1,
+                listener -> {
+                    registered.incrementAndGet();
+                    return null;
+                },
+                listener -> unregistered.incrementAndGet(),
+                () -> null,
+                executor,
+                (runnable, delayMs) -> true,
+                (stateMachine, token) -> true);
+
+        assertEquals("INSTALLED:timing=1,state=4",
+                hook.install(OplusHansPackage.class.getClassLoader()));
+        assertEquals(1, registered.get());
+
+        hook.shutdown();
+
+        assertEquals(1, unregistered.get());
+        assertEquals(1, executorShutdowns.get());
+        assertTrue(hook.awaitShutdown(1_000L));
+        assertEquals(1, executorAwaits.get());
+
+        // Default constructor uses its own DefaultRecoveryExecutor and must never spawn
+        // fallback threads after shutdown.
+        HansRefreezeHook defaultHook = new HansRefreezeHook();
+        java.lang.reflect.Field execField = HansRefreezeHook.class
+                .getDeclaredField("recoveryExecutor");
+        execField.setAccessible(true);
+        HansRefreezeHook.RecoveryExecutor defaultExecutor =
+                (HansRefreezeHook.RecoveryExecutor) execField.get(defaultHook);
+        AtomicInteger ran = new AtomicInteger();
+        defaultHook.shutdown();
+        assertTrue(defaultHook.awaitShutdown(1_000L));
+        assertFalse(defaultExecutor.execute(ran::incrementAndGet));
+        assertFalse(defaultExecutor.schedule(ran::incrementAndGet, 10L));
+        assertEquals(0, ran.get());
+    }
+
+    @Test
     public void sourceAwareCycleOverridesDelayAndConsumesLatestDisabledDecision()
             throws Throwable {
         AtomicReference<RefreezeMode> mode = new AtomicReference<>(RefreezeMode.AFTER_WAKE);

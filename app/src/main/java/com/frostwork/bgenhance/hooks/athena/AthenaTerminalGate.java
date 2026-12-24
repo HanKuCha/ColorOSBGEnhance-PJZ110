@@ -116,6 +116,12 @@ public final class AthenaTerminalGate {
                 new TargetHook(this, HookTargetIds.MEMORY_GUARD_DISPATCH, "")));
     }
 
+    public synchronized void shutdown() {
+        Activation current = activation;
+        if (current != null) current.active = false;
+        activation = null;
+    }
+
     public synchronized String install(ClassLoader loader) {
         if (installAttempted) return installationStatus;
         installAttempted = true;
@@ -918,5 +924,6 @@ public final class AthenaTerminalGate {
         @Override public String hookTargetId() { return hookTargetId; }
         @Override public String prefKey() { return prefKey; }
         @Override public String install(ClassLoader loader) { return gate.install(loader); }
+        @Override public void shutdown() { gate.shutdown(); }
     }
 }

@@ -47,6 +47,35 @@ public final class AthenaTerminalGateTest {
     private static final Object ORIGINAL = new Object();
 
     @Test
+    public void shutdownDeactivatesInstalledCallbacks() throws Throwable {
+        AtomicInteger decisions = new AtomicInteger();
+        FakeInstaller installer = new FakeInstaller(-1, 1);
+        AthenaTerminalGate gate = gateForInstall(
+                target -> {
+                    decisions.incrementAndGet();
+                    return resolverFor(
+                            snapshot(true, false, policies(KillPolicy.all()), Map.of()),
+                            Map.of(PROTECTED, UID),
+                            false).decide(target, periodicProfile());
+                },
+                new RecordingDiagnostics(),
+                installer,
+                AthenaIdentityAdapter::prepare,
+                new RecordingDeoptimizer(-1, false));
+
+        List<FeatureHook> hooks = gate.targetHooks();
+        assertEquals("INSTALLED:terminals=6,deopt=11",
+                hooks.get(0).install(getClass().getClassLoader()));
+        hooks.get(0).shutdown();
+
+        FakeChain chain = returning(
+                ORIGINAL, null, "key", 1, process(PROTECTED, UID, PID), new ClearRecord());
+        assertSame(ORIGINAL, installer.hookers.get(0).intercept(chain));
+        assertEquals(1, chain.proceedCalls());
+        assertEquals(0, decisions.get());
+    }
+
+    @Test
     public void allSixUniqueHooksMustInstallBeforeAnyCallbackActivates() throws Throwable {
         AtomicInteger decisions = new AtomicInteger();
         RecordingDiagnostics diagnostics = new RecordingDiagnostics();

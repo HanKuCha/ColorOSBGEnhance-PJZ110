@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -156,6 +157,29 @@ public final class HansActiveRecoveryCoordinator {
         } catch (Throwable ignored) {
             // The hook is already inactive.
         }
+    }
+
+    public boolean awaitShutdown(long timeoutMs) {
+        long deadlineNanos = System.nanoTime()
+                + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
+        boolean schedulerStopped = awaitComponent(scheduler::awaitTermination, deadlineNanos);
+        boolean callStopped = awaitComponent(callExecutor::awaitTermination, deadlineNanos);
+        return schedulerStopped && callStopped;
+    }
+
+    private static boolean awaitComponent(
+            TerminationWaiter waiter, long deadlineNanos) {
+        long remainingMs = Math.max(
+                0L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
+        try {
+            return waiter.awaitTermination(remainingMs);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private interface TerminationWaiter {
+        boolean awaitTermination(long timeoutMs);
     }
 
     private void drainReconcile() {
@@ -795,11 +819,19 @@ public final class HansActiveRecoveryCoordinator {
         boolean schedule(Runnable task, long delayMs);
         void cancel(Runnable task);
         void shutdown();
+
+        default boolean awaitTermination(long timeoutMs) {
+            return true;
+        }
     }
 
     public interface RecoveryCallExecutor {
         boolean execute(Runnable task);
         void shutdown();
+
+        default boolean awaitTermination(long timeoutMs) {
+            return true;
+        }
     }
 
     public interface RuntimeStateSource {

@@ -26,8 +26,7 @@ import io.github.libxposed.api.XposedInterface;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.util.Objects;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -45,14 +44,6 @@ public final class HansRefreezeHook implements FeatureHook {
     private static final long[] RECOVERY_RETRY_DELAYS_MS =
             {100L, 500L, 2_000L, 5_000L, 10_000L};
     private static final long RECOVERY_CONFIRMATION_TIMEOUT_MS = 2_000L;
-    private static final ScheduledExecutorService RECOVERY_SERVICE =
-            Executors.newSingleThreadScheduledExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "BgEnhanceHansRefreeze");
-        thread.setDaemon(true);
-        return thread;
-    });
-    private static final RecoveryExecutor RECOVERY_EXECUTOR =
-            new DefaultRecoveryExecutor(RECOVERY_SERVICE);
 
     private final FreezeTimingDecisionResolver timingResolver;
     private final RefreezeDecisionResolver refreezeResolver;
@@ -60,6 +51,7 @@ public final class HansRefreezeHook implements FeatureHook {
     private final HansRefreezeRegistry registry;
     private final HookInstaller hookInstaller;
     private final RuntimeStateListenerRegistrar stateListenerRegistrar;
+    private final RuntimeStateListenerUnregistrar stateListenerUnregistrar;
     private final RuntimeStateSource runtimeStateSource;
     private final RecoveryExecutor recoveryExecutor;
     private final RecoveryConfirmationScheduler recoveryConfirmationScheduler;
@@ -70,11 +62,17 @@ public final class HansRefreezeHook implements FeatureHook {
     private final AtomicBoolean recoveryEnqueued = new AtomicBoolean();
     private final AtomicBoolean recoveryAgain = new AtomicBoolean();
     private final AtomicBoolean recoveryDispatchRetryScheduled = new AtomicBoolean();
+    private final AtomicBoolean closed = new AtomicBoolean();
     private volatile long latestRuntimeGeneration;
     private volatile ResidencyRuntimeState latestRuntimeState;
+    private volatile boolean listenerRegistered;
     private volatile boolean active;
 
     public HansRefreezeHook() {
+        this(new DefaultRecoveryExecutor());
+    }
+
+    private HansRefreezeHook(DefaultRecoveryExecutor recoveryExecutor) {
         this(
                 HansRefreezeHook::decideTiming,
                 HansRefreezeHook::decideRefreeze,
@@ -85,9 +83,10 @@ public final class HansRefreezeHook implements FeatureHook {
                     HookResidencyRuntime.addStateListener(listener);
                     return HookResidencyRuntime.state();
                 },
+                HookResidencyRuntime::removeStateListener,
                 HookResidencyRuntime::state,
-                RECOVERY_EXECUTOR,
-                RECOVERY_EXECUTOR::schedule,
+                recoveryExecutor,
+                recoveryExecutor::schedule,
                 HansRefreezeStateAdapter::requestMtoF,
                 false);
     }
@@ -104,6 +103,7 @@ public final class HansRefreezeHook implements FeatureHook {
                 registry,
                 HansRefreezeHook::installHook,
                 listener -> null,
+                listener -> {},
                 () -> null,
                 RecoveryExecutor.direct(),
                 (runnable, delayMs) -> true,
@@ -124,6 +124,7 @@ public final class HansRefreezeHook implements FeatureHook {
                 registry,
                 hookInstaller,
                 listener -> null,
+                listener -> {},
                 () -> null,
                 RecoveryExecutor.direct(),
                 (runnable, delayMs) -> true,
@@ -146,6 +147,7 @@ public final class HansRefreezeHook implements FeatureHook {
                 registry,
                 hookInstaller,
                 stateListenerRegistrar,
+                listener -> {},
                 () -> null,
                 recoveryExecutor,
                 (runnable, delayMs) -> true,
@@ -169,6 +171,7 @@ public final class HansRefreezeHook implements FeatureHook {
                 registry,
                 hookInstaller,
                 stateListenerRegistrar,
+                listener -> {},
                 runtimeStateSource,
                 recoveryExecutor,
                 (runnable, delayMs) -> true,
@@ -193,6 +196,34 @@ public final class HansRefreezeHook implements FeatureHook {
                 registry,
                 hookInstaller,
                 stateListenerRegistrar,
+                listener -> {},
+                runtimeStateSource,
+                recoveryExecutor,
+                recoveryConfirmationScheduler,
+                recoveryMessageSender,
+                false);
+    }
+
+    HansRefreezeHook(
+            FreezeTimingDecisionResolver timingResolver,
+            RefreezeDecisionResolver refreezeResolver,
+            RefreezeDiagnosticsRecorder diagnosticsRecorder,
+            HansRefreezeRegistry registry,
+            HookInstaller hookInstaller,
+            RuntimeStateListenerRegistrar stateListenerRegistrar,
+            RuntimeStateListenerUnregistrar stateListenerUnregistrar,
+            RuntimeStateSource runtimeStateSource,
+            RecoveryExecutor recoveryExecutor,
+            RecoveryConfirmationScheduler recoveryConfirmationScheduler,
+            RecoveryMessageSender recoveryMessageSender) {
+        this(
+                timingResolver,
+                refreezeResolver,
+                diagnosticsRecorder,
+                registry,
+                hookInstaller,
+                stateListenerRegistrar,
+                stateListenerUnregistrar,
                 runtimeStateSource,
                 recoveryExecutor,
                 recoveryConfirmationScheduler,
@@ -207,6 +238,7 @@ public final class HansRefreezeHook implements FeatureHook {
             HansRefreezeRegistry registry,
             HookInstaller hookInstaller,
             RuntimeStateListenerRegistrar stateListenerRegistrar,
+            RuntimeStateListenerUnregistrar stateListenerUnregistrar,
             RuntimeStateSource runtimeStateSource,
             RecoveryExecutor recoveryExecutor,
             RecoveryConfirmationScheduler recoveryConfirmationScheduler,
@@ -220,6 +252,8 @@ public final class HansRefreezeHook implements FeatureHook {
         this.hookInstaller = Objects.requireNonNull(hookInstaller, "hookInstaller");
         this.stateListenerRegistrar = Objects.requireNonNull(
                 stateListenerRegistrar, "stateListenerRegistrar");
+        this.stateListenerUnregistrar = Objects.requireNonNull(
+                stateListenerUnregistrar, "stateListenerUnregistrar");
         this.runtimeStateSource = Objects.requireNonNull(
                 runtimeStateSource, "runtimeStateSource");
         this.recoveryExecutor = Objects.requireNonNull(recoveryExecutor, "recoveryExecutor");
@@ -236,6 +270,7 @@ public final class HansRefreezeHook implements FeatureHook {
 
     @Override
     public String install(ClassLoader loader) {
+        if (closed.get()) return "FAILED_FAIL_OPEN:SHUTDOWN";
         active = false;
         HansRefreezeRuntime.CapabilityMatrix matrix = HansRefreezeRuntime.inspect(loader);
         if (!matrix.allAvailable()) return unavailableStatus(matrix);
@@ -263,9 +298,15 @@ public final class HansRefreezeHook implements FeatureHook {
 
         ResidencyRuntimeState initialState;
         try {
+            listenerRegistered = true;
             initialState = stateListenerRegistrar.register(runtimeStateListener);
         } catch (Throwable error) {
+            unregisterStateListener();
             return "FAILED_FAIL_OPEN:RECOVERY_LISTENER";
+        }
+        if (closed.get()) {
+            unregisterStateListener();
+            return "FAILED_FAIL_OPEN:SHUTDOWN";
         }
         active = true;
         if (initialState != null) onRuntimeStateChanged(initialState);
@@ -274,6 +315,38 @@ public final class HansRefreezeHook implements FeatureHook {
             onRuntimeStateChanged(observedState);
         }
         return "INSTALLED:timing=1,state=4";
+    }
+
+    @Override
+    public void shutdown() {
+        closed.set(true);
+        active = false;
+        unregisterStateListener();
+        recoveryAgain.set(false);
+        try {
+            recoveryExecutor.shutdown();
+        } catch (Throwable ignored) {
+            // Shutdown remains best effort.
+        }
+    }
+
+    @Override
+    public boolean awaitShutdown(long timeoutMs) {
+        try {
+            return recoveryExecutor.awaitTermination(timeoutMs);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void unregisterStateListener() {
+        if (!listenerRegistered) return;
+        listenerRegistered = false;
+        try {
+            stateListenerUnregistrar.unregister(runtimeStateListener);
+        } catch (Throwable ignored) {
+            // Teardown remains best effort.
+        }
     }
 
     private boolean installOne(
@@ -673,7 +746,7 @@ public final class HansRefreezeHook implements FeatureHook {
     }
 
     void onRuntimeStateChanged(ResidencyRuntimeState state) {
-        if (state == null) return;
+        if (state == null || closed.get()) return;
         ResidencyRuntimeState observed;
         synchronized (runtimeStateLock) {
             ResidencyRuntimeState current = latestRuntimeState;
@@ -710,6 +783,7 @@ public final class HansRefreezeHook implements FeatureHook {
     }
 
     private void requestRecoveryPass() {
+        if (closed.get()) return;
         recoveryAgain.set(true);
         if (!recoveryEnqueued.compareAndSet(false, true)) return;
         boolean accepted;
@@ -720,22 +794,23 @@ public final class HansRefreezeHook implements FeatureHook {
         }
         if (!accepted) {
             recoveryEnqueued.set(false);
-            scheduleRecoveryPass(0);
+            if (!closed.get()) scheduleRecoveryPass(0);
         }
     }
 
     private void drainRecoveryRequests() {
         try {
-            while (recoveryAgain.getAndSet(false)) recoverBlockedCycles();
+            while (!closed.get() && recoveryAgain.getAndSet(false)) recoverBlockedCycles();
         } finally {
             recoveryEnqueued.set(false);
-            if (recoveryAgain.get()) requestRecoveryPass();
+            if (!closed.get() && recoveryAgain.get()) requestRecoveryPass();
         }
     }
 
     private void recoverBlockedCycles() {
-        if (isIdentityRebuildPending(authoritativeRuntimeState())) return;
+        if (closed.get() || isIdentityRebuildPending(authoritativeRuntimeState())) return;
         for (HansRefreezeRegistry.BlockedCycle cycle : registry.blockedCycles()) {
+            if (closed.get()) return;
             ResidencyRuntimeState runtimeBeforeDecision = authoritativeRuntimeState();
             if (isIdentityRebuildPending(runtimeBeforeDecision)) return;
             RefreezeDecision decision = null;
@@ -792,6 +867,7 @@ public final class HansRefreezeHook implements FeatureHook {
     }
 
     private void scheduleRecoveryPass(int delayIndex) {
+        if (closed.get()) return;
         int index = Math.max(0, Math.min(
                 delayIndex, RECOVERY_RETRY_DELAYS_MS.length - 1));
         if (!recoveryDispatchRetryScheduled.compareAndSet(false, true)) return;
@@ -799,7 +875,7 @@ public final class HansRefreezeHook implements FeatureHook {
         try {
             accepted = recoveryExecutor.schedule(() -> {
                 recoveryDispatchRetryScheduled.set(false);
-                requestRecoveryPass();
+                if (!closed.get()) requestRecoveryPass();
             }, RECOVERY_RETRY_DELAYS_MS[index]);
         } catch (Throwable ignored) {
             accepted = false;
@@ -808,15 +884,18 @@ public final class HansRefreezeHook implements FeatureHook {
     }
 
     private void scheduleRecoveryConfirmation(RecoveryToken token, HookEvent event) {
+        if (closed.get()) return;
         boolean accepted;
         try {
             accepted = recoveryConfirmationScheduler.schedule(
-                    () -> recoverySendFailed(token, event),
+                    () -> {
+                        if (!closed.get()) recoverySendFailed(token, event);
+                    },
                     RECOVERY_CONFIRMATION_TIMEOUT_MS);
         } catch (Throwable ignored) {
             accepted = false;
         }
-        if (!accepted) recoverySendFailed(token, event);
+        if (!accepted && !closed.get()) recoverySendFailed(token, event);
     }
 
     private void recoveryDeliveryFailed(RecoveryToken token) {
@@ -850,7 +929,9 @@ public final class HansRefreezeHook implements FeatureHook {
 
     private void scheduleRecoveryRetry(
             Object stateMachine, long cycleGeneration, int attempt) {
-        if (attempt <= 0 || attempt > RECOVERY_RETRY_DELAYS_MS.length
+        if (closed.get()
+                || attempt <= 0
+                || attempt > RECOVERY_RETRY_DELAYS_MS.length
                 || !registry.prepareRetry(stateMachine, cycleGeneration, attempt)) {
             return;
         }
@@ -858,6 +939,7 @@ public final class HansRefreezeHook implements FeatureHook {
         boolean accepted;
         try {
             accepted = recoveryExecutor.schedule(() -> {
+                if (closed.get()) return;
                 Object currentStateMachine = stateMachineReference.get();
                 if (currentStateMachine != null
                         && registry.retryReady(
@@ -868,7 +950,7 @@ public final class HansRefreezeHook implements FeatureHook {
         } catch (Throwable ignored) {
             accepted = false;
         }
-        if (!accepted && registry.retryScheduleFailed(
+        if (!accepted && !closed.get() && registry.retryScheduleFailed(
                 stateMachine, cycleGeneration, attempt)) {
             requestRecoveryPass();
         }
@@ -1156,6 +1238,10 @@ public final class HansRefreezeHook implements FeatureHook {
         ResidencyRuntimeState register(ResidencyRuntimeController.StateListener listener);
     }
 
+    interface RuntimeStateListenerUnregistrar {
+        void unregister(ResidencyRuntimeController.StateListener listener);
+    }
+
     interface RuntimeStateSource {
         ResidencyRuntimeState state();
     }
@@ -1171,6 +1257,12 @@ public final class HansRefreezeHook implements FeatureHook {
     interface RecoveryExecutor {
         boolean execute(Runnable runnable);
         boolean schedule(Runnable runnable, long delayMs);
+
+        default void shutdown() {}
+
+        default boolean awaitTermination(long timeoutMs) {
+            return true;
+        }
 
         static RecoveryExecutor direct() {
             return new RecoveryExecutor() {
@@ -1214,10 +1306,20 @@ public final class HansRefreezeHook implements FeatureHook {
     }
 
     private static final class DefaultRecoveryExecutor implements RecoveryExecutor {
-        private final ScheduledExecutorService executor;
+        private final ScheduledThreadPoolExecutor executor;
+        private final AtomicBoolean closed = new AtomicBoolean();
+        private volatile Thread workerThread;
 
-        private DefaultRecoveryExecutor(ScheduledExecutorService executor) {
-            this.executor = Objects.requireNonNull(executor, "executor");
+        private DefaultRecoveryExecutor() {
+            ScheduledThreadPoolExecutor created = new ScheduledThreadPoolExecutor(1, runnable -> {
+                Thread thread = new Thread(runnable, "BgEnhanceHansRefreeze");
+                thread.setDaemon(true);
+                workerThread = thread;
+                return thread;
+            });
+            created.setRemoveOnCancelPolicy(true);
+            created.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+            this.executor = created;
         }
 
         @Override
@@ -1230,8 +1332,27 @@ public final class HansRefreezeHook implements FeatureHook {
             return dispatch(runnable, Math.max(0L, delayMs));
         }
 
+        @Override
+        public void shutdown() {
+            if (!closed.compareAndSet(false, true)) return;
+            executor.shutdownNow();
+        }
+
+        @Override
+        public boolean awaitTermination(long timeoutMs) {
+            if (Thread.currentThread() == workerThread) return true;
+            try {
+                return executor.awaitTermination(
+                        Math.max(0L, timeoutMs), TimeUnit.MILLISECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+
         private boolean dispatch(Runnable runnable, long delayMs) {
             Objects.requireNonNull(runnable, "runnable");
+            if (closed.get()) return false;
             try {
                 if (delayMs == 0L) {
                     executor.execute(runnable);
@@ -1240,13 +1361,15 @@ public final class HansRefreezeHook implements FeatureHook {
                 }
                 return true;
             } catch (Throwable ignored) {
+                if (closed.get()) return false;
                 return startFallback(runnable, delayMs);
             }
         }
 
-        private static boolean startFallback(Runnable runnable, long delayMs) {
+        private boolean startFallback(Runnable runnable, long delayMs) {
             try {
                 Thread thread = new Thread(() -> {
+                    if (closed.get()) return;
                     if (delayMs > 0L) {
                         try {
                             Thread.sleep(delayMs);
@@ -1255,7 +1378,7 @@ public final class HansRefreezeHook implements FeatureHook {
                             return;
                         }
                     }
-                    runnable.run();
+                    if (!closed.get()) runnable.run();
                 }, "BgEnhanceHansRecoveryFallback");
                 thread.setDaemon(true);
                 thread.start();

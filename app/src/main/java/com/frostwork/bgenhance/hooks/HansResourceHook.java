@@ -137,6 +137,11 @@ public final class HansResourceHook implements FeatureHook {
     @Override public String prefKey() { return ""; }
 
     @Override
+    public void shutdown() {
+        active = false;
+    }
+
+    @Override
     public String install(ClassLoader loader) {
         active = false;
         HansResourceRuntime.CapabilityMatrix matrix =

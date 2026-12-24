@@ -1,14 +1,19 @@
 package com.frostwork.bgenhance;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 public final class FeatureRegistry {
     private FeatureRegistry() {}
 
     private static final Map<String, String> FINAL_INSTALLATION_STATUSES =
+            new ConcurrentHashMap<>();
+    private static final Map<String, FeatureHook> INSTALLED_HOOKS =
             new ConcurrentHashMap<>();
     private static final Set<String> CLAIMED_TARGETS =
             ConcurrentHashMap.newKeySet();
@@ -28,16 +33,48 @@ public final class FeatureRegistry {
                 status = "FAILED_FAIL_OPEN:" + t.getClass().getSimpleName();
                 installError = t;
             }
-            if (!status.startsWith("INSTALLED") && !HookUtils.rollbackTo(checkpoint)) {
-                status = "FAILED_PARTIAL_HOOK:ROLLBACK_FAILED:" + status;
-                if (installError == null) {
-                    installError = new IllegalStateException("Hook rollback failed");
+            if (status.startsWith("INSTALLED")) {
+                INSTALLED_HOOKS.put(hookTargetId, hook);
+            } else {
+                shutdownQuietly(hook);
+                if (!HookUtils.rollbackTo(checkpoint)) {
+                    status = "FAILED_PARTIAL_HOOK:ROLLBACK_FAILED:" + status;
+                    if (installError == null) {
+                        installError = new IllegalStateException("Hook rollback failed");
+                    }
                 }
             }
         }
 
         FINAL_INSTALLATION_STATUSES.put(hookTargetId, status);
         reportInstallation(hookTargetId, status, installError);
+    }
+
+    static List<FeatureHook> shutdownAll() {
+        List<FeatureHook> hooks = new ArrayList<>(INSTALLED_HOOKS.values());
+        INSTALLED_HOOKS.clear();
+        for (FeatureHook hook : hooks) {
+            shutdownQuietly(hook);
+        }
+        return hooks;
+    }
+
+    static boolean awaitShutdownAll(List<FeatureHook> hooks, long timeoutMs) {
+        if (hooks == null || hooks.isEmpty()) return true;
+        long deadlineNanos = System.nanoTime()
+                + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
+        boolean allStopped = true;
+        for (FeatureHook hook : hooks) {
+            long remainingMs = Math.max(
+                    0L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
+            try {
+                if (!hook.awaitShutdown(remainingMs)) allStopped = false;
+            } catch (Throwable error) {
+                allStopped = false;
+                safeLogShutdownWarning(hook.hookTargetId(), error);
+            }
+        }
+        return allStopped;
     }
 
     /** Returns a target's final status, or empty while unknown or still installing. */
@@ -54,10 +91,28 @@ public final class FeatureRegistry {
     }
 
     static void resetForTests() {
+        awaitShutdownAll(shutdownAll(), 2_000L);
         CLAIMED_TARGETS.clear();
         FINAL_INSTALLATION_STATUSES.clear();
         synchronized (INSTALL_LOCK) {
             HookUtils.rollbackTo(0);
+        }
+    }
+
+    private static void shutdownQuietly(FeatureHook hook) {
+        if (hook == null) return;
+        try {
+            hook.shutdown();
+        } catch (Throwable error) {
+            safeLogShutdownWarning(hook.hookTargetId(), error);
+        }
+    }
+
+    private static void safeLogShutdownWarning(String hookTargetId, Throwable error) {
+        try {
+            ModuleLog.w("hook shutdown failed target=" + hookTargetId + ": " + error);
+        } catch (Throwable ignored) {
+            // Shutdown must not depend on logging availability.
         }
     }
 

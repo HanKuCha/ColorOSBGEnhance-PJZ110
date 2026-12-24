@@ -135,6 +135,46 @@ public final class FeatureRegistryTest {
         assertTrue(FeatureRegistry.isInstalled(target));
     }
 
+    @Test
+    public void shutdownAllStopsEveryInstalledHookEvenWhenOneThrows() {
+        AtomicInteger firstShutdowns = new AtomicInteger();
+        AtomicInteger secondShutdowns = new AtomicInteger();
+        AtomicInteger awaitCalls = new AtomicInteger();
+
+        FeatureRegistry.install(new FeatureHook() {
+            @Override public String hookTargetId() { return "registry_test_shutdown_first"; }
+            @Override public String prefKey() { return ""; }
+            @Override public String install(ClassLoader classLoader) { return "INSTALLED:1"; }
+            @Override public void shutdown() {
+                firstShutdowns.incrementAndGet();
+                throw new IllegalStateException("shutdown error");
+            }
+            @Override public boolean awaitShutdown(long timeoutMs) {
+                awaitCalls.incrementAndGet();
+                return true;
+            }
+        }, LOADER);
+        FeatureRegistry.install(new FeatureHook() {
+            @Override public String hookTargetId() { return "registry_test_shutdown_second"; }
+            @Override public String prefKey() { return ""; }
+            @Override public String install(ClassLoader classLoader) { return "INSTALLED:1"; }
+            @Override public void shutdown() { secondShutdowns.incrementAndGet(); }
+            @Override public boolean awaitShutdown(long timeoutMs) {
+                awaitCalls.incrementAndGet();
+                return true;
+            }
+        }, LOADER);
+
+        java.util.List<FeatureHook> retired = FeatureRegistry.shutdownAll();
+
+        assertEquals(2, retired.size());
+        assertEquals(1, firstShutdowns.get());
+        assertEquals(1, secondShutdowns.get());
+        assertTrue(FeatureRegistry.awaitShutdownAll(retired, 1_000L));
+        assertEquals(2, awaitCalls.get());
+        assertTrue(FeatureRegistry.shutdownAll().isEmpty());
+    }
+
     private static FeatureHook hook(String target, Installer installer) {
         return new FeatureHook() {
             @Override

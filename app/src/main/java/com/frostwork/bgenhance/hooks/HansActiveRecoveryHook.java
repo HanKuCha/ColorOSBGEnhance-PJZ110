@@ -44,6 +44,7 @@ public final class HansActiveRecoveryHook implements FeatureHook {
     private final HansActiveRecoveryCoordinator.DiagnosticsRecorder diagnosticsRecorder;
     private final ResidencyRuntimeController.StateListener stateListener;
     private volatile HansActiveRecoveryCoordinator coordinator;
+    private volatile HansActiveRecoveryCoordinator closingCoordinator;
     private volatile boolean listenerRegistered;
     private volatile boolean active;
 
@@ -203,6 +204,27 @@ public final class HansActiveRecoveryHook implements FeatureHook {
         if (coordinator == failed) cleanup();
     }
 
+    @Override
+    public void shutdown() {
+        cleanup();
+    }
+
+    @Override
+    public boolean awaitShutdown(long timeoutMs) {
+        HansActiveRecoveryCoordinator closing;
+        synchronized (this) {
+            closing = closingCoordinator;
+        }
+        if (closing == null) return true;
+        boolean terminated = closing.awaitShutdown(timeoutMs);
+        if (terminated) {
+            synchronized (this) {
+                if (closingCoordinator == closing) closingCoordinator = null;
+            }
+        }
+        return terminated;
+    }
+
     private synchronized void cleanup() {
         active = false;
         if (listenerRegistered) {
@@ -215,7 +237,10 @@ public final class HansActiveRecoveryHook implements FeatureHook {
         }
         HansActiveRecoveryCoordinator current = coordinator;
         coordinator = null;
-        if (current != null) current.close();
+        if (current != null) {
+            closingCoordinator = current;
+            current.close();
+        }
     }
 
     private static String unavailableStatus(
@@ -395,12 +420,17 @@ public final class HansActiveRecoveryHook implements FeatureHook {
 
         private final ThreadPoolExecutor executor;
         private final AtomicBoolean shutdown = new AtomicBoolean();
+        private volatile Thread workerThread;
 
-        private SingleThreadRecoveryCallExecutor(ThreadPoolExecutor executor) {
+        private SingleThreadRecoveryCallExecutor(
+                ThreadPoolExecutor executor,
+                WorkerThreadHolder workerThreadHolder) {
             this.executor = executor;
+            this.workerThread = workerThreadHolder.thread;
         }
 
         private static RecoveryCallExecutor create() {
+            WorkerThreadHolder workerThreadHolder = new WorkerThreadHolder();
             ThreadPoolExecutor executor = new ThreadPoolExecutor(
                     1,
                     1,
@@ -417,12 +447,13 @@ public final class HansActiveRecoveryHook implements FeatureHook {
                             runnable.run();
                         }, THREAD_NAME);
                         thread.setDaemon(true);
+                        workerThreadHolder.thread = thread;
                         return thread;
                     },
                     new ThreadPoolExecutor.AbortPolicy());
             try {
                 executor.prestartCoreThread();
-                return new SingleThreadRecoveryCallExecutor(executor);
+                return new SingleThreadRecoveryCallExecutor(executor, workerThreadHolder);
             } catch (Throwable error) {
                 executor.shutdownNow();
                 throw error;
@@ -444,6 +475,22 @@ public final class HansActiveRecoveryHook implements FeatureHook {
         public void shutdown() {
             if (!shutdown.compareAndSet(false, true)) return;
             executor.shutdownNow();
+        }
+
+        @Override
+        public boolean awaitTermination(long timeoutMs) {
+            if (Thread.currentThread() == workerThread) return true;
+            try {
+                return executor.awaitTermination(
+                        Math.max(0L, timeoutMs), TimeUnit.MILLISECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+
+        private static final class WorkerThreadHolder {
+            volatile Thread thread;
         }
     }
 
@@ -493,6 +540,19 @@ public final class HansActiveRecoveryHook implements FeatureHook {
             if (!shutdown.compareAndSet(false, true)) return;
             handler.removeCallbacksAndMessages(null);
             thread.quitSafely();
+        }
+
+        @Override
+        public boolean awaitTermination(long timeoutMs) {
+            if (Thread.currentThread() == thread) return true;
+            if (!thread.isAlive()) return true;
+            try {
+                thread.join(Math.max(1L, timeoutMs));
+                return !thread.isAlive();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
         }
     }
 }

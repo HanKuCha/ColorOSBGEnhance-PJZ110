@@ -332,6 +332,37 @@ public final class HansActiveRecoveryHookTest {
         assertTrue(withFast.supportsFreeze(FreezeSource.NORMAL));
     }
 
+    @Test
+    public void shutdownRemovesListenerAndAwaitsWorkerTermination() {
+        ResidencyRuntimeState state = readyState();
+        ManualScheduler scheduler = new ManualScheduler();
+        ManualCallExecutor callExecutor = new ManualCallExecutor();
+        RecordingRegistry registry = new RecordingRegistry();
+        HansActiveRecoveryHook hook = hook(
+                scheduler,
+                callExecutor,
+                registry,
+                state,
+                uid -> HansActiveRecoveryAdapter.Outcome.RECOVERED);
+
+        assertEquals("INSTALLED:runtime=6,worker=2",
+                hook.install(OplusHansManager.class.getClassLoader()));
+        assertEquals(1, registry.addCalls);
+        assertEquals(0, registry.removeCalls);
+
+        hook.shutdown();
+
+        assertEquals(1, registry.removeCalls);
+        assertTrue(scheduler.shutdown);
+        assertTrue(callExecutor.shutdown);
+        assertTrue(hook.awaitShutdown(1_000L));
+        assertEquals(1, scheduler.awaitCalls);
+        assertEquals(1, callExecutor.awaitCalls);
+        assertTrue(hook.awaitShutdown(1_000L));
+        assertEquals(1, scheduler.awaitCalls);
+        assertEquals(1, callExecutor.awaitCalls);
+    }
+
     private HansActiveRecoveryHook hook(
             ManualScheduler scheduler,
             ManualCallExecutor callExecutor,
@@ -430,6 +461,7 @@ public final class HansActiveRecoveryHookTest {
         private final Deque<Runnable> delayed = new ArrayDeque<>();
         private boolean reject;
         private boolean shutdown;
+        private int awaitCalls;
 
         @Override
         public boolean execute(Runnable task) {
@@ -457,6 +489,12 @@ public final class HansActiveRecoveryHookTest {
             delayed.clear();
         }
 
+        @Override
+        public boolean awaitTermination(long timeoutMs) {
+            awaitCalls++;
+            return shutdown;
+        }
+
         private void runAll() {
             int guard = 1_000;
             while (!ready.isEmpty() && guard-- > 0) ready.remove().run();
@@ -468,6 +506,7 @@ public final class HansActiveRecoveryHookTest {
             implements HansActiveRecoveryCoordinator.RecoveryCallExecutor {
         private boolean reject;
         private boolean shutdown;
+        private int awaitCalls;
 
         @Override
         public boolean execute(Runnable task) {
@@ -479,6 +518,12 @@ public final class HansActiveRecoveryHookTest {
         @Override
         public void shutdown() {
             shutdown = true;
+        }
+
+        @Override
+        public boolean awaitTermination(long timeoutMs) {
+            awaitCalls++;
+            return shutdown;
         }
     }
 }
