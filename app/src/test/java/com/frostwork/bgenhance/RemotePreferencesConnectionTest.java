@@ -45,8 +45,39 @@ public final class RemotePreferencesConnectionTest {
         assertEquals(2, registrations.get());
     }
 
+    @Test
+    public void disconnectUnregistersListenerAndPreventsReconnection() {
+        AtomicInteger acquisitions = new AtomicInteger();
+        AtomicInteger registrations = new AtomicInteger();
+        AtomicInteger unregistrations = new AtomicInteger();
+        SharedPreferences preferences = preferences(
+                registrations, unregistrations, false);
+        RemotePreferencesConnection connection = new RemotePreferencesConnection(
+                () -> {
+                    acquisitions.incrementAndGet();
+                    return preferences;
+                },
+                (sharedPreferences, key) -> {});
+
+        assertSame(preferences, connection.ensureConnected());
+        connection.disconnect();
+        connection.disconnect();
+
+        assertEquals(1, registrations.get());
+        assertEquals(1, unregistrations.get());
+        assertThrows(IllegalStateException.class, connection::ensureConnected);
+        assertEquals(1, acquisitions.get());
+    }
+
     private static SharedPreferences preferences(
             AtomicInteger registrations, boolean failRegistration) {
+        return preferences(registrations, new AtomicInteger(), failRegistration);
+    }
+
+    private static SharedPreferences preferences(
+            AtomicInteger registrations,
+            AtomicInteger unregistrations,
+            boolean failRegistration) {
         return (SharedPreferences) Proxy.newProxyInstance(
                 RemotePreferencesConnectionTest.class.getClassLoader(),
                 new Class<?>[] {SharedPreferences.class},
@@ -56,6 +87,10 @@ public final class RemotePreferencesConnectionTest {
                         if (failRegistration) {
                             throw new IllegalStateException("listener unavailable");
                         }
+                        return null;
+                    }
+                    if ("unregisterOnSharedPreferenceChangeListener".equals(method.getName())) {
+                        unregistrations.incrementAndGet();
                         return null;
                     }
                     if ("toString".equals(method.getName())) return "preferences";

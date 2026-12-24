@@ -120,6 +120,33 @@ public final class RetryingRegistrationTest {
     }
 
     @Test
+    public void cancelStopsPendingRetriesAndPreventsFutureAttempts() {
+        ManualScheduler scheduler = new ManualScheduler();
+        RecordingObserver observer = new RecordingObserver();
+        AtomicInteger attempts = new AtomicInteger();
+        RetryingRegistration registration = new RetryingRegistration(
+                scheduler, observer, 2_000L, 60_000L);
+
+        registration.ensure(() -> {
+            attempts.incrementAndGet();
+            throw new IllegalStateException("not ready");
+        });
+        assertTrue(registration.hasPendingRetry());
+
+        registration.cancel();
+
+        assertTrue(registration.isCancelled());
+        assertFalse(registration.hasPendingRetry());
+        assertFalse(registration.isRegistered());
+
+        scheduler.runNext();
+        registration.ensure(attempts::incrementAndGet);
+
+        assertEquals(1, attempts.get());
+        assertFalse(registration.isRegistered());
+    }
+
+    @Test
     public void invalidDelayBoundsAreRejected() {
         ManualScheduler scheduler = new ManualScheduler();
         RecordingObserver observer = new RecordingObserver();

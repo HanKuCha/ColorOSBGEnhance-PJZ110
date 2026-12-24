@@ -77,16 +77,12 @@ public final class HookDiagnostics {
     private static final Map<String, String> PROCESS_ERRORS = new ConcurrentHashMap<>();
     private static final Map<String, Long> PROCESS_UPDATED_AT = new ConcurrentHashMap<>();
     private static final AtomicBoolean FLUSH_SCHEDULED = new AtomicBoolean();
+    private static final AtomicBoolean SHUTDOWN = new AtomicBoolean();
     private static final AtomicLong STICKY_GENERATION = new AtomicLong();
     private static final AtomicLong REPORTED_STICKY_GENERATION = new AtomicLong(-1L);
     private static final AtomicLong EVENT_SEQUENCE = new AtomicLong();
     private static final AtomicInteger MODULE_UID = new AtomicInteger(-1);
-    private static final ScheduledThreadPoolExecutor EXECUTOR = new ScheduledThreadPoolExecutor(
-            1, runnable -> {
-        Thread thread = new Thread(runnable, "BgEnhanceDiagnostics");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private static volatile ScheduledThreadPoolExecutor EXECUTOR = createExecutor();
     private static final AtomicReference<ConfigReportState> CURRENT_CONFIG_REPORT =
             new AtomicReference<>(new ConfigReportState(
                     Integer.MIN_VALUE, "", "", 0L, ""));
@@ -114,12 +110,84 @@ public final class HookDiagnostics {
             SystemClock::elapsedRealtimeNanos;
 
     static {
-        EXECUTOR.setRemoveOnCancelPolicy(true);
-        EXECUTOR.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
         scheduleFlush(FLUSH_PROBE_INTERVAL_MS);
     }
 
+    private static ScheduledThreadPoolExecutor createExecutor() {
+        ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(
+                1, runnable -> {
+            Thread thread = new Thread(runnable, "BgEnhanceDiagnostics");
+            thread.setDaemon(true);
+            return thread;
+        });
+        executor.setRemoveOnCancelPolicy(true);
+        executor.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        return executor;
+    }
+
+    public static void shutdown() {
+        SHUTDOWN.set(true);
+        ScheduledThreadPoolExecutor executor;
+        synchronized (FLUSH_SCHEDULE_LOCK) {
+            ScheduledFuture<?> scheduled = sScheduledFlush;
+            sScheduledFlush = null;
+            sScheduledFlushDeadlineNanos = Long.MAX_VALUE;
+            FLUSH_SCHEDULED.set(false);
+            if (scheduled != null) scheduled.cancel(false);
+            executor = EXECUTOR;
+        }
+        if (executor != null) executor.shutdownNow();
+    }
+
+    static boolean awaitShutdown(long timeoutMs) {
+        ScheduledThreadPoolExecutor executor = EXECUTOR;
+        if (executor == null) return true;
+        try {
+            return executor.awaitTermination(
+                    Math.max(0L, timeoutMs), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    static void resetForTests() {
+        shutdown();
+        awaitShutdown(2_000L);
+        synchronized (FLUSH_SCHEDULE_LOCK) {
+            EXECUTOR = createExecutor();
+            SHUTDOWN.set(false);
+            sScheduledFlush = null;
+            sScheduledFlushDeadlineNanos = Long.MAX_VALUE;
+            FLUSH_SCHEDULED.set(false);
+        }
+        OUTBOX.set(new OutboxState());
+        FEATURE_STATUSES.clear();
+        FEATURE_UPDATED_AT.clear();
+        PROCESS_STAGES.clear();
+        PROCESS_ERRORS.clear();
+        PROCESS_UPDATED_AT.clear();
+        STICKY_GENERATION.set(0L);
+        REPORTED_STICKY_GENERATION.set(-1L);
+        EVENT_SEQUENCE.set(0L);
+        MODULE_UID.set(-1);
+        CURRENT_CONFIG_REPORT.set(new ConfigReportState(Integer.MIN_VALUE, "", "", 0L, ""));
+        CURRENT_IDENTITY_REPORT.set(IdentityReportState.empty());
+        sLastReportedConfig = null;
+        sLastConfigReportAt = 0L;
+        sConfigUpdatedAt = 0L;
+        sEpoch = -1L;
+        sNextBatchSequence = 0L;
+        sInFlight = null;
+        sTransportError = "";
+        sTransportRetryDelayMs = INITIAL_TRANSPORT_RETRY_INTERVAL_MS;
+        sTransportRetryNotBeforeNanos = 0L;
+        sDrainContinuationPending = false;
+        sLastTransportLogAt = 0L;
+    }
+
     public static void reportProcess(String stage, Throwable error) {
+        if (SHUTDOWN.get()) return;
         Bundle current = HookConfig.processExtras();
         String processId = current.getString(BridgeContract.EXTRA_PROCESS_ID, "unknown");
         PROCESS_STAGES.put(processId, stableId(stage, "UNKNOWN"));
@@ -152,6 +220,7 @@ public final class HookDiagnostics {
 
     private static synchronized void reportConfigInternal(
             ConfigReportState report, boolean force) {
+        if (SHUTDOWN.get()) return;
         CURRENT_CONFIG_REPORT.set(report);
         long now = SystemClock.elapsedRealtime();
         if (!force && report.sameConfigurationAs(sLastReportedConfig)
@@ -164,6 +233,7 @@ public final class HookDiagnostics {
     }
 
     public static void reportFeature(String feature, String status) {
+        if (SHUTDOWN.get()) return;
         String featureValue = stableId(feature, "");
         if (featureValue.isEmpty()) return;
         FEATURE_STATUSES.put(featureValue, stableId(status, "UNKNOWN"));
@@ -173,7 +243,7 @@ public final class HookDiagnostics {
     }
 
     static void reportResidencyRuntime(ResidencyRuntimeState state) {
-        if (state == null) return;
+        if (state == null || SHUTDOWN.get()) return;
         String processId = safeCurrentProcessId();
         String error = state.status() == ResidencyRuntimeState.Status.IDENTITY_REBUILD_FAILED
                 || state.status() == ResidencyRuntimeState.Status.IDENTITY_SOURCE_UNAVAILABLE
@@ -235,6 +305,7 @@ public final class HookDiagnostics {
             boolean parsed,
             boolean identityResolved,
             String errorCode) {
+        if (SHUTDOWN.get()) return;
         try {
             String target = stableId(hookTargetId, "");
             if (target.isEmpty()) return;
@@ -273,6 +344,7 @@ public final class HookDiagnostics {
 
     private static void recordEvent(
             HookEvent event, String result, DecisionTrace trace) {
+        if (SHUTDOWN.get()) return;
         try {
             if (event == null
                     || isModuleIdentity(event.uid, event.packageName)
@@ -337,8 +409,12 @@ public final class HookDiagnostics {
     }
 
     private static void scheduleFlush(long delayMs) {
+        if (SHUTDOWN.get()) return;
         long boundedDelayMs = Math.max(0L, delayMs);
         synchronized (FLUSH_SCHEDULE_LOCK) {
+            if (SHUTDOWN.get()) return;
+            ScheduledThreadPoolExecutor executor = EXECUTOR;
+            if (executor == null || executor.isShutdown()) return;
             long nowNanos = System.nanoTime();
             long deadlineNanos = nowNanos + TimeUnit.MILLISECONDS.toNanos(boundedDelayMs);
             long retryNotBefore = sTransportRetryNotBeforeNanos;
@@ -353,7 +429,7 @@ public final class HookDiagnostics {
             try {
                 FLUSH_SCHEDULED.set(true);
                 sScheduledFlushDeadlineNanos = deadlineNanos;
-                sScheduledFlush = EXECUTOR.schedule(
+                sScheduledFlush = executor.schedule(
                         HookDiagnostics::runScheduledFlush,
                         Math.max(0L, deadlineNanos - System.nanoTime()),
                         TimeUnit.NANOSECONDS);
@@ -361,7 +437,7 @@ public final class HookDiagnostics {
                 sScheduledFlush = null;
                 sScheduledFlushDeadlineNanos = Long.MAX_VALUE;
                 FLUSH_SCHEDULED.set(false);
-                logTransportFailure("schedule_flush", error);
+                if (!SHUTDOWN.get()) logTransportFailure("schedule_flush", error);
             }
         }
     }
@@ -372,6 +448,7 @@ public final class HookDiagnostics {
             sScheduledFlushDeadlineNanos = Long.MAX_VALUE;
             FLUSH_SCHEDULED.set(false);
         }
+        if (SHUTDOWN.get()) return;
         try {
             long retryDelayMs = transportRetryDelayRemainingMs();
             if (retryDelayMs > 0L) {

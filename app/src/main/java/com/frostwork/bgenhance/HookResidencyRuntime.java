@@ -37,6 +37,8 @@ import java.util.Collections;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -45,22 +47,16 @@ import java.util.concurrent.TimeUnit;
 public final class HookResidencyRuntime {
     private static final String ACTION_USER_ADDED = "android.intent.action.USER_ADDED";
     private static final String ACTION_USER_REMOVED = "android.intent.action.USER_REMOVED";
+    private static final Object HOST_STATE_LOCK = new Object();
 
     private HookResidencyRuntime() {}
 
-    private static final ScheduledThreadPoolExecutor IDENTITY_EXECUTOR =
+    private static volatile ScheduledThreadPoolExecutor IDENTITY_EXECUTOR =
             createIdentityExecutor();
-    private static final ResidencyRuntimeController.RetryScheduler IDENTITY_RETRY_SCHEDULER =
-            (command, delayMs) -> {
-        ScheduledFuture<?> future = IDENTITY_EXECUTOR.schedule(
-                command, delayMs, TimeUnit.MILLISECONDS);
-        return () -> future.cancel(false);
-    };
-    private static final ResidencyRuntimeController CONTROLLER =
-            new ResidencyRuntimeController(IDENTITY_EXECUTOR, IDENTITY_RETRY_SCHEDULER);
-    static {
-        CONTROLLER.addStateListener(HookDiagnostics::reportResidencyRuntime);
-    }
+    private static volatile ExecutorService LISTENER_EXECUTOR =
+            createListenerExecutor();
+    private static volatile ResidencyRuntimeController CONTROLLER =
+            createController(IDENTITY_EXECUTOR, LISTENER_EXECUTOR);
 
     private static ScheduledThreadPoolExecutor createIdentityExecutor() {
         ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, runnable -> {
@@ -69,25 +65,53 @@ public final class HookResidencyRuntime {
             return thread;
         });
         executor.setRemoveOnCancelPolicy(true);
+        executor.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
         return executor;
     }
 
-    private static final RetryingRegistration HOST_INITIALIZATION =
-            new RetryingRegistration(
-                    IDENTITY_EXECUTOR::schedule,
-                    new RetryingRegistration.Observer() {
-                        @Override
-                        public void onFirstFailure(Throwable error) {
-                            ModuleLog.w("residency host initialization deferred: " + error);
-                        }
+    private static ExecutorService createListenerExecutor() {
+        return Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "BgEnhanceRuntimeObserver");
+            thread.setDaemon(true);
+            return thread;
+        });
+    }
 
-                        @Override
-                        public void onRecovery() {
-                            ModuleLog.i("residency host initialization recovered");
-                        }
-                    },
-                    2_000L,
-                    60_000L);
+    private static ResidencyRuntimeController createController(
+            ScheduledThreadPoolExecutor identityExecutor,
+            ExecutorService listenerExecutor) {
+        ResidencyRuntimeController.RetryScheduler retryScheduler = (command, delayMs) -> {
+            ScheduledFuture<?> future = identityExecutor.schedule(
+                    command, delayMs, TimeUnit.MILLISECONDS);
+            return () -> future.cancel(false);
+        };
+        ResidencyRuntimeController controller = new ResidencyRuntimeController(
+                identityExecutor, listenerExecutor, retryScheduler);
+        controller.addStateListener(HookDiagnostics::reportResidencyRuntime);
+        return controller;
+    }
+
+    private static RetryingRegistration createHostInitialization(
+            ScheduledThreadPoolExecutor identityExecutor) {
+        return new RetryingRegistration(
+                identityExecutor::schedule,
+                new RetryingRegistration.Observer() {
+                    @Override
+                    public void onFirstFailure(Throwable error) {
+                        ModuleLog.w("residency host initialization deferred: " + error);
+                    }
+
+                    @Override
+                    public void onRecovery() {
+                        ModuleLog.i("residency host initialization recovered");
+                    }
+                },
+                2_000L,
+                60_000L);
+    }
+
+    private static volatile RetryingRegistration HOST_INITIALIZATION =
+            createHostInitialization(IDENTITY_EXECUTOR);
     private static final ResidencyDecisionEngine FAIL_OPEN_ENGINE =
             new ResidencyDecisionEngine(
                     RuntimeConfigSnapshot.unavailable(0L),
@@ -95,6 +119,7 @@ public final class HookResidencyRuntime {
     private static final BroadcastReceiver PACKAGE_CHANGE_RECEIVER = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+            if (sShutdown) return;
             String action = intent == null ? null : intent.getAction();
             if (ACTION_USER_ADDED.equals(action) || ACTION_USER_REMOVED.equals(action)) {
                 CONTROLLER.invalidateIdentities();
@@ -108,25 +133,98 @@ public final class HookResidencyRuntime {
             }
         }
     };
+    private static Context sRegisteredHostContext;
     private static PackageManager sPackageManager;
     private static volatile PackageUidSource sPackageUidSource;
+    private static volatile boolean sShutdown;
 
-    public static synchronized void attach(Context context) {
-        if (context == null) return;
+    public static void attach(Context context) {
+        if (context == null || sShutdown) return;
         Context application = context.getApplicationContext();
         Context host = application != null ? application : context;
         HOST_INITIALIZATION.ensure(() -> initializeHost(host));
     }
 
-    private static void initializeHost(Context host) {
-        attachPackageUidSource(host);
-        try {
-            registerPackageReceiver(host);
-        } catch (RuntimeException error) {
+    public static void shutdown() {
+        sShutdown = true;
+        HOST_INITIALIZATION.cancel();
+        Context registeredContext;
+        synchronized (HOST_STATE_LOCK) {
+            registeredContext = sRegisteredHostContext;
+            sRegisteredHostContext = null;
             sPackageManager = null;
             sPackageUidSource = null;
-            CONTROLLER.clearPackageUidSource();
-            throw error;
+        }
+        if (registeredContext != null) {
+            unregisterPackageReceiver(registeredContext);
+        }
+        CONTROLLER.shutdown();
+        IDENTITY_EXECUTOR.shutdownNow();
+        LISTENER_EXECUTOR.shutdownNow();
+    }
+
+    static boolean awaitShutdown(long timeoutMs) {
+        long deadlineNanos = System.nanoTime()
+                + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
+        boolean identityStopped = awaitExecutor(IDENTITY_EXECUTOR, deadlineNanos);
+        boolean listenerStopped = awaitExecutor(LISTENER_EXECUTOR, deadlineNanos);
+        return identityStopped && listenerStopped;
+    }
+
+    static void resetForTests() {
+        shutdown();
+        awaitShutdown(2_000L);
+        ScheduledThreadPoolExecutor identityExecutor = createIdentityExecutor();
+        ExecutorService listenerExecutor = createListenerExecutor();
+        synchronized (HOST_STATE_LOCK) {
+            IDENTITY_EXECUTOR = identityExecutor;
+            LISTENER_EXECUTOR = listenerExecutor;
+            CONTROLLER = createController(identityExecutor, listenerExecutor);
+            HOST_INITIALIZATION = createHostInitialization(identityExecutor);
+            sRegisteredHostContext = null;
+            sPackageManager = null;
+            sPackageUidSource = null;
+            sShutdown = false;
+        }
+    }
+
+    private static boolean awaitExecutor(ExecutorService executor, long deadlineNanos) {
+        if (executor == null) return true;
+        long remainingNanos = Math.max(0L, deadlineNanos - System.nanoTime());
+        try {
+            return executor.awaitTermination(remainingNanos, TimeUnit.NANOSECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private static void initializeHost(Context host) {
+        synchronized (HOST_STATE_LOCK) {
+            if (sShutdown) return;
+            attachPackageUidSource(host);
+            try {
+                registerPackageReceiver(host);
+                sRegisteredHostContext = host;
+            } catch (RuntimeException error) {
+                unregisterPackageReceiver(host);
+                sRegisteredHostContext = null;
+                sPackageManager = null;
+                sPackageUidSource = null;
+                CONTROLLER.clearPackageUidSource();
+                throw error;
+            }
+        }
+    }
+
+    private static void unregisterPackageReceiver(Context context) {
+        if (context == null) return;
+        try {
+            context.unregisterReceiver(PACKAGE_CHANGE_RECEIVER);
+        } catch (IllegalArgumentException ignored) {
+            // Receiver was not registered or was already unregistered.
+        } catch (Throwable error) {
+            ModuleLog.w("residency receiver unregister failed: " + error);
         }
     }
 
@@ -220,11 +318,12 @@ public final class HookResidencyRuntime {
     }
 
     public static void updateConfig(HookRuntimeConfigState state) {
-        if (state == null) return;
+        if (state == null || sShutdown) return;
         CONTROLLER.updateConfig(state.snapshot());
     }
 
     public static void addStateListener(ResidencyRuntimeController.StateListener listener) {
+        if (sShutdown) return;
         CONTROLLER.addStateListener(listener);
     }
 

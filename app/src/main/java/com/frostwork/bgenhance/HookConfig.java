@@ -17,9 +17,10 @@ import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -32,15 +33,11 @@ public final class HookConfig {
     private HookConfig() {}
 
     private static final RuntimeConfigCodec RUNTIME_CONFIG_CODEC = new RuntimeConfigCodec();
-    private static final ScheduledExecutorService CONFIG_EXECUTOR =
-            Executors.newSingleThreadScheduledExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "BgEnhanceHookConfig");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private static volatile ScheduledExecutorService CONFIG_EXECUTOR = createConfigExecutor();
     private static final AtomicReference<HookRuntimeConfigState> STATE =
             new AtomicReference<>(HookRuntimeConfigState.unavailable(
                     "not_initialized", -1L, 0L));
+    private static final AtomicBoolean SHUTDOWN = new AtomicBoolean();
     private static final AtomicBoolean RELOAD_ENQUEUED = new AtomicBoolean();
     private static final AtomicBoolean RELOAD_AGAIN = new AtomicBoolean();
     private static final Object RETRY_LOCK = new Object();
@@ -59,12 +56,31 @@ public final class HookConfig {
     private static final SharedPreferences.OnSharedPreferenceChangeListener REMOTE_LISTENER =
             HookConfig::onRemotePreferenceChanged;
 
+    private static ScheduledExecutorService createConfigExecutor() {
+        ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, runnable -> {
+            Thread thread = new Thread(runnable, "BgEnhanceHookConfig");
+            thread.setDaemon(true);
+            return thread;
+        });
+        executor.setRemoveOnCancelPolicy(true);
+        executor.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        return executor;
+    }
+
     public static void initialize(XposedModule module, String packageName, String processName) {
         setProcess(packageName, processName);
         if (module == null) {
             markUnavailable("module_unavailable", 0L);
             return;
         }
+        synchronized (RETRY_LOCK) {
+            SHUTDOWN.set(false);
+            if (CONFIG_EXECUTOR == null || CONFIG_EXECUTOR.isShutdown()) {
+                CONFIG_EXECUTOR = createConfigExecutor();
+            }
+        }
+        RemotePreferencesConnection previous = sRemoteConnection;
+        if (previous != null) previous.disconnect();
         sModule = module;
         sRemoteConnection = new RemotePreferencesConnection(
                 () -> module.getRemotePreferences(ModuleApplication.REMOTE_CONFIG_GROUP),
@@ -77,6 +93,57 @@ public final class HookConfig {
         }
     }
 
+    public static void shutdown() {
+        SHUTDOWN.set(true);
+        sModule = null;
+        RELOAD_AGAIN.set(false);
+        ScheduledExecutorService executor;
+        synchronized (RETRY_LOCK) {
+            if (sRetryFuture != null) sRetryFuture.cancel(false);
+            sRetryFuture = null;
+            sRetryDelayMs = INITIAL_RETRY_DELAY_MS;
+            executor = CONFIG_EXECUTOR;
+        }
+        RemotePreferencesConnection connection = sRemoteConnection;
+        sRemoteConnection = null;
+        if (connection != null) connection.disconnect();
+        sContext = null;
+        sResolver = null;
+        HookRuntimeConfigState previous = STATE.get();
+        STATE.set(HookRuntimeConfigState.unavailable(
+                "hot_reloading", previous.lastGoodRevision(), safeElapsedRealtime()));
+        if (executor != null) executor.shutdownNow();
+    }
+
+    static boolean awaitShutdown(long timeoutMs) {
+        ScheduledExecutorService executor = CONFIG_EXECUTOR;
+        if (executor == null) return true;
+        try {
+            return executor.awaitTermination(
+                    Math.max(0L, timeoutMs), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    static void resetForTests() {
+        shutdown();
+        awaitShutdown(2_000L);
+        synchronized (RETRY_LOCK) {
+            CONFIG_EXECUTOR = createConfigExecutor();
+            SHUTDOWN.set(false);
+            RELOAD_ENQUEUED.set(false);
+            RELOAD_AGAIN.set(false);
+            sRetryFuture = null;
+            sRetryDelayMs = INITIAL_RETRY_DELAY_MS;
+        }
+        sPackageName = "";
+        sProcessName = "";
+        sProcessId = "unknown";
+        STATE.set(HookRuntimeConfigState.unavailable("not_initialized", -1L, 0L));
+    }
+
     public static void setProcess(String packageName, String processName) {
         sPackageName = packageName == null ? "" : packageName;
         sProcessName = processName == null ? "" : processName;
@@ -84,7 +151,7 @@ public final class HookConfig {
     }
 
     public static void attach(Context context) {
-        if (context == null) return;
+        if (context == null || SHUTDOWN.get()) return;
         Context app = context.getApplicationContext();
         Context resolverContext = app != null ? app : context;
         sContext = resolverContext;
@@ -153,7 +220,7 @@ public final class HookConfig {
 
     private static void onRemotePreferenceChanged(
             SharedPreferences preferences, String key) {
-        if (preferences == null) return;
+        if (preferences == null || SHUTDOWN.get()) return;
         HookRuntimeConfigState state = STATE.get();
         if (key == null
                 || ModuleSettings.KEY_RUNTIME_CONFIG_JSON.equals(key)
@@ -164,42 +231,59 @@ public final class HookConfig {
     }
 
     private static void requestReload(boolean resetBackoff) {
-        if (sModule == null) return;
+        if (SHUTDOWN.get() || sModule == null) return;
         if (resetBackoff) resetRetryBackoff();
         RELOAD_AGAIN.set(true);
         if (RELOAD_ENQUEUED.compareAndSet(false, true)) {
-            CONFIG_EXECUTOR.execute(HookConfig::drainReloadRequests);
+            ScheduledExecutorService executor = CONFIG_EXECUTOR;
+            if (SHUTDOWN.get() || executor == null || executor.isShutdown()) {
+                RELOAD_ENQUEUED.set(false);
+                return;
+            }
+            try {
+                executor.execute(HookConfig::drainReloadRequests);
+            } catch (RejectedExecutionException ignored) {
+                RELOAD_ENQUEUED.set(false);
+            }
         }
     }
 
     private static void drainReloadRequests() {
         try {
-            while (RELOAD_AGAIN.getAndSet(false)) {
+            while (!SHUTDOWN.get() && RELOAD_AGAIN.getAndSet(false)) {
                 reloadConfiguration();
             }
         } finally {
             RELOAD_ENQUEUED.set(false);
-            if (RELOAD_AGAIN.get()) requestReload(false);
-            if (STATE.get().available()) {
-                resetRetryBackoff();
-            } else {
-                scheduleRetry();
+            if (!SHUTDOWN.get()) {
+                if (RELOAD_AGAIN.get()) requestReload(false);
+                if (STATE.get().available()) {
+                    resetRetryBackoff();
+                } else {
+                    scheduleRetry();
+                }
             }
         }
     }
 
     private static void scheduleRetry() {
-        if (sModule == null) return;
+        if (SHUTDOWN.get() || sModule == null) return;
         synchronized (RETRY_LOCK) {
-            if (sRetryFuture != null && !sRetryFuture.isDone()) return;
+            if (SHUTDOWN.get() || (sRetryFuture != null && !sRetryFuture.isDone())) return;
+            ScheduledExecutorService executor = CONFIG_EXECUTOR;
+            if (executor == null || executor.isShutdown()) return;
             long delayMs = sRetryDelayMs;
             sRetryDelayMs = Math.min(MAX_RETRY_DELAY_MS, delayMs * 2L);
-            sRetryFuture = CONFIG_EXECUTOR.schedule(() -> {
-                synchronized (RETRY_LOCK) {
-                    sRetryFuture = null;
-                }
-                requestReload(false);
-            }, delayMs, TimeUnit.MILLISECONDS);
+            try {
+                sRetryFuture = executor.schedule(() -> {
+                    synchronized (RETRY_LOCK) {
+                        sRetryFuture = null;
+                    }
+                    requestReload(false);
+                }, delayMs, TimeUnit.MILLISECONDS);
+            } catch (RejectedExecutionException ignored) {
+                sRetryFuture = null;
+            }
         }
     }
 
@@ -227,6 +311,7 @@ public final class HookConfig {
     }
 
     private static void reloadSnapshot(SharedPreferences preferences, long started) {
+        if (SHUTDOWN.get()) return;
         if (preferences == null) {
             markUnavailable("remote_preferences_unavailable", 0L);
             return;
@@ -243,6 +328,7 @@ public final class HookConfig {
                 document = readLegacyDocument(preferences);
                 source = "legacy_preferences";
             }
+            if (SHUTDOWN.get()) return;
             HookRuntimeConfigState next = HookRuntimeConfigState.available(
                     document, source, SystemClock.elapsedRealtime());
             STATE.set(next);
@@ -256,6 +342,7 @@ public final class HookConfig {
     }
 
     private static void markUnavailable(String error, long latencyMs) {
+        if (SHUTDOWN.get()) return;
         HookRuntimeConfigState previous = STATE.get();
         String message = error == null ? "unknown" : error;
         HookRuntimeConfigState unavailable = HookRuntimeConfigState.unavailable(
@@ -329,7 +416,7 @@ public final class HookConfig {
     }
 
     private static void ensureContext() {
-        if (sResolver != null) return;
+        if (SHUTDOWN.get() || sResolver != null) return;
         try {
             Class<?> activityThread = Class.forName("android.app.ActivityThread");
             Method currentApplication = activityThread.getDeclaredMethod("currentApplication");
@@ -352,6 +439,14 @@ public final class HookConfig {
                 if (context instanceof Context) attach((Context) context);
             }
         } catch (Throwable ignored) {}
+    }
+
+    private static long safeElapsedRealtime() {
+        try {
+            return SystemClock.elapsedRealtime();
+        } catch (Throwable ignored) {
+            return 0L;
+        }
     }
 
     private static String errorText(Throwable error) {

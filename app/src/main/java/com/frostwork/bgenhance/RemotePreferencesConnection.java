@@ -12,6 +12,7 @@ final class RemotePreferencesConnection {
     private final Source source;
     private final SharedPreferences.OnSharedPreferenceChangeListener listener;
     private SharedPreferences connected;
+    private boolean closed;
 
     RemotePreferencesConnection(
             Source source,
@@ -21,6 +22,7 @@ final class RemotePreferencesConnection {
     }
 
     synchronized SharedPreferences ensureConnected() {
+        if (closed) throw new IllegalStateException("remote preferences closed");
         if (connected != null) return connected;
         SharedPreferences candidate = Objects.requireNonNull(
                 source.acquire(), "remote preferences");
@@ -31,6 +33,19 @@ final class RemotePreferencesConnection {
         } catch (RuntimeException | Error failure) {
             connected = null;
             throw failure;
+        }
+    }
+
+    synchronized void disconnect() {
+        closed = true;
+        SharedPreferences current = connected;
+        connected = null;
+        if (current != null) {
+            try {
+                current.unregisterOnSharedPreferenceChangeListener(listener);
+            } catch (Throwable ignored) {
+                // Listener teardown remains best effort during module retirement.
+            }
         }
     }
 }

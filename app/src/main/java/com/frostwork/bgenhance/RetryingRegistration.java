@@ -28,6 +28,7 @@ final class RetryingRegistration {
     private ScheduledFuture<?> pendingRetry;
     private boolean registered;
     private boolean failureReported;
+    private boolean cancelled;
 
     RetryingRegistration(
             Scheduler scheduler,
@@ -46,9 +47,28 @@ final class RetryingRegistration {
     }
 
     synchronized void ensure(Attempt nextAttempt) {
+        if (cancelled) return;
         attempt = Objects.requireNonNull(nextAttempt, "attempt");
         if (registered || pendingRetry != null) return;
         tryRegister();
+    }
+
+    synchronized void cancel() {
+        cancelled = true;
+        attempt = null;
+        ScheduledFuture<?> retry = pendingRetry;
+        pendingRetry = null;
+        if (retry != null) {
+            try {
+                retry.cancel(false);
+            } catch (Throwable ignored) {
+                // Cancellation is advisory once marked cancelled.
+            }
+        }
+    }
+
+    synchronized boolean isCancelled() {
+        return cancelled;
     }
 
     synchronized boolean isRegistered() {
@@ -75,6 +95,7 @@ final class RetryingRegistration {
     }
 
     private void scheduleRetry() {
+        if (cancelled) return;
         long delayMs = nextDelayMs;
         nextDelayMs = delayMs >= maximumDelayMs || delayMs > Long.MAX_VALUE / 2L
                 ? maximumDelayMs
@@ -90,7 +111,7 @@ final class RetryingRegistration {
     private void runRetry() {
         synchronized (this) {
             pendingRetry = null;
-            if (registered || attempt == null) return;
+            if (cancelled || registered || attempt == null) return;
             tryRegister();
         }
     }

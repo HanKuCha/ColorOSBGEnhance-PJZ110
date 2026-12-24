@@ -377,6 +377,45 @@ public final class ResidencyRuntimeControllerTest {
         }
     }
 
+    @Test
+    public void shutdownCancelsRetryDeactivatesListenersAndFailsOpen() {
+        QueuedExecutor executor = new QueuedExecutor();
+        QueuedRetryScheduler retries = new QueuedRetryScheduler();
+        ResidencyRuntimeController controller =
+                new ResidencyRuntimeController(executor, Runnable::run, retries);
+        AtomicInteger notifications = new AtomicInteger();
+        controller.addStateListener(state -> notifications.incrementAndGet());
+        controller.setPackageUidSource(source(packageName -> {
+            throw new IllegalStateException("pm unavailable");
+        }));
+        controller.updateConfig(snapshot(1L, 1L, true));
+        executor.runNext();
+        assertEquals(
+                ResidencyRuntimeState.Status.IDENTITY_REBUILD_FAILED,
+                controller.state().status());
+        assertFalse(retries.isEmpty());
+        int notificationsBeforeShutdown = notifications.get();
+
+        controller.shutdown();
+
+        assertTrue(retries.isEmpty());
+        assertEquals(
+                ResidencyRuntimeState.Status.CONFIG_UNAVAILABLE,
+                controller.state().status());
+        assertEquals(notificationsBeforeShutdown, notifications.get());
+
+        controller.addStateListener(state -> notifications.incrementAndGet());
+        controller.setPackageUidSource(source(packageName -> OptionalInt.of(UID)));
+        controller.updateConfig(snapshot(2L, 2L, true));
+        controller.invalidateIdentities();
+
+        assertEquals(notificationsBeforeShutdown, notifications.get());
+        assertEquals(
+                ResidencyRuntimeState.Status.CONFIG_UNAVAILABLE,
+                controller.state().status());
+        assertTrue(executor.isEmpty());
+    }
+
     private static PackageUidSource source(
             Function<String, OptionalInt> uidLookup) {
         return new PackageUidSource() {

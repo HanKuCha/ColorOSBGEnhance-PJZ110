@@ -51,6 +51,7 @@ public final class ResidencyRuntimeController {
     private PackageUidSource packageUidSource;
     private RetryHandle pendingIdentityRetry;
     private long nextIdentityRetryDelayMs = INITIAL_IDENTITY_RETRY_DELAY_MS;
+    private volatile boolean closed;
 
     public ResidencyRuntimeController(Executor identityExecutor) {
         this(identityExecutor, DEFAULT_LISTENER_EXECUTOR, NO_RETRY_SCHEDULER);
@@ -65,7 +66,7 @@ public final class ResidencyRuntimeController {
         this(identityExecutor, listenerExecutor, NO_RETRY_SCHEDULER);
     }
 
-    ResidencyRuntimeController(
+    public ResidencyRuntimeController(
             Executor identityExecutor,
             Executor listenerExecutor,
             RetryScheduler retryScheduler) {
@@ -78,6 +79,7 @@ public final class ResidencyRuntimeController {
         StateListener value = Objects.requireNonNull(listener, "listener");
         ListenerRegistration registration;
         synchronized (listenerLock) {
+            if (closed) return;
             for (ListenerRegistration existing : stateListeners) {
                 if (existing.listener == value) return;
             }
@@ -99,7 +101,28 @@ public final class ResidencyRuntimeController {
         }
     }
 
+    public synchronized void shutdown() {
+        if (closed) return;
+        closed = true;
+        cancelIdentityRetry(true);
+        packageUidSource = null;
+        long token = generation.incrementAndGet();
+        synchronized (listenerLock) {
+            for (ListenerRegistration registration : stateListeners) {
+                registration.deactivate();
+            }
+            stateListeners.clear();
+        }
+        state.set(new ResidencyRuntimeState(
+                RuntimeConfigSnapshot.unavailable(0L),
+                ResidencyIdentityIndex.invalidated(),
+                ResidencyRuntimeState.Status.CONFIG_UNAVAILABLE,
+                token,
+                "shutdown"));
+    }
+
     public synchronized void updateConfig(RuntimeConfigSnapshot snapshot) {
+        if (closed) return;
         RuntimeConfigSnapshot next = Objects.requireNonNull(snapshot, "snapshot");
         cancelIdentityRetry(true);
         long token = generation.incrementAndGet();
@@ -122,6 +145,7 @@ public final class ResidencyRuntimeController {
     }
 
     public synchronized void setPackageUidSource(PackageUidSource source) {
+        if (closed) return;
         cancelIdentityRetry(true);
         packageUidSource = Objects.requireNonNull(source, "source");
         RuntimeConfigSnapshot snapshot = state.get().snapshot();
@@ -137,6 +161,7 @@ public final class ResidencyRuntimeController {
 
     /** Drops package identity after all-user registration fails. Decisions stay fail-open. */
     public synchronized void clearPackageUidSource() {
+        if (closed) return;
         cancelIdentityRetry(true);
         packageUidSource = null;
         RuntimeConfigSnapshot snapshot = state.get().snapshot();
@@ -152,6 +177,7 @@ public final class ResidencyRuntimeController {
     }
 
     public synchronized void invalidateIdentities() {
+        if (closed) return;
         cancelIdentityRetry(true);
         RuntimeConfigSnapshot snapshot = state.get().snapshot();
         long token = generation.incrementAndGet();
@@ -191,7 +217,7 @@ public final class ResidencyRuntimeController {
 
     private void buildIdentities(
             RuntimeConfigSnapshot snapshot, PackageUidSource source, long token) {
-        if (generation.get() != token) return;
+        if (closed || generation.get() != token) return;
         try {
             PackageUidSource guardedSource = new PackageUidSource() {
                 @Override
@@ -229,14 +255,14 @@ public final class ResidencyRuntimeController {
     }
 
     private void throwIfStale(long token) {
-        if (generation.get() != token) throw STALE_IDENTITY_BUILD;
+        if (closed || generation.get() != token) throw STALE_IDENTITY_BUILD;
     }
 
     private synchronized void publishReadyIfCurrent(
             RuntimeConfigSnapshot snapshot,
             ResidencyIdentityIndex index,
             long token) {
-        if (generation.get() != token) return;
+        if (closed || generation.get() != token) return;
         cancelIdentityRetry(true);
         publish(snapshot, index, ResidencyRuntimeState.Status.READY, token, "");
     }
@@ -246,7 +272,7 @@ public final class ResidencyRuntimeController {
             PackageUidSource source,
             long token,
             Throwable error) {
-        if (generation.get() != token || packageUidSource != source) return;
+        if (closed || generation.get() != token || packageUidSource != source) return;
         publish(snapshot, ResidencyIdentityIndex.invalidated(),
                 ResidencyRuntimeState.Status.IDENTITY_REBUILD_FAILED,
                 token, errorText(error));
@@ -257,7 +283,7 @@ public final class ResidencyRuntimeController {
             RuntimeConfigSnapshot snapshot,
             PackageUidSource source,
             long failedToken) {
-        if (pendingIdentityRetry != null) return;
+        if (closed || pendingIdentityRetry != null) return;
         long delayMs = nextIdentityRetryDelayMs;
         nextIdentityRetryDelayMs = delayMs >= MAX_IDENTITY_RETRY_DELAY_MS
                 || delayMs > Long.MAX_VALUE / 2L
@@ -276,6 +302,7 @@ public final class ResidencyRuntimeController {
             PackageUidSource source,
             long failedToken) {
         pendingIdentityRetry = null;
+        if (closed) return;
         ResidencyRuntimeState current = state.get();
         if (generation.get() != failedToken
                 || packageUidSource != source
@@ -338,6 +365,7 @@ public final class ResidencyRuntimeController {
 
     private void dispatch(
             ListenerRegistration registration, ResidencyRuntimeState next) {
+        if (closed) return;
         try {
             listenerExecutor.execute(() -> registration.deliver(next));
         } catch (Throwable ignored) {
