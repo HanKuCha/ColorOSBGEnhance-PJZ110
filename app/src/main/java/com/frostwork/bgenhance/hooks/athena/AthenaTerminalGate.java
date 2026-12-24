@@ -57,6 +57,7 @@ public final class AthenaTerminalGate {
     private final HookInstaller hookInstaller;
     private final AdapterPreparer adapterPreparer;
     private final MethodDeoptimizer methodDeoptimizer;
+    private final ThreadLocal<Integer> memoryGuardScopeDepth = new ThreadLocal<>();
     private volatile Activation activation;
     private boolean installAttempted;
     private String installationStatus;
@@ -151,6 +152,18 @@ public final class AthenaTerminalGate {
             terminalMethods.add(method);
         }
 
+        List<AthenaTerminalRuntime.SharedMemoryCapability> sharedCapabilities =
+                matrix.sharedMemoryCapabilities();
+        ArrayList<Method> sharedMethods = new ArrayList<>(sharedCapabilities.size());
+        for (AthenaTerminalRuntime.SharedMemoryCapability sharedCapability
+                : sharedCapabilities) {
+            Method method = validatedSharedMethod(matrix, sharedCapability);
+            if (method == null) {
+                return "FAILED_FAIL_OPEN:METHOD_UNAVAILABLE=" + sharedCapability.name();
+            }
+            sharedMethods.add(method);
+        }
+
         ArrayList<Method> callerMethods = new ArrayList<>();
         for (AthenaTerminalRuntime.DirectCaller caller
                 : AthenaTerminalRuntime.DirectCaller.values()) {
@@ -178,6 +191,20 @@ public final class AthenaTerminalGate {
                             + ",count=" + count;
                 }
             }
+            for (int index = 0; index < sharedCapabilities.size(); index++) {
+                AthenaTerminalRuntime.SharedMemoryCapability sharedCapability =
+                        sharedCapabilities.get(index);
+                Method sharedMethod = sharedMethods.get(index);
+                int count = hookInstaller.hookMatching(
+                        sharedMethod.getDeclaringClass().getName(),
+                        loader,
+                        sharedMethod::equals,
+                        hookerFor(sharedCapability, candidate));
+                if (count != 1) {
+                    return "FAILED_FAIL_OPEN:PARTIAL=" + sharedCapability.name()
+                            + ",count=" + count;
+                }
+            }
         } catch (LinkageError | RuntimeException error) {
             return "FAILED_FAIL_OPEN:INSTALL_EXCEPTION="
                     + error.getClass().getSimpleName();
@@ -196,7 +223,9 @@ public final class AthenaTerminalGate {
             }
         }
         candidate.active = true;
-        return "INSTALLED:terminals=6,deopt=11";
+        return sharedMethods.isEmpty()
+                ? "INSTALLED:terminals=6,deopt=11"
+                : "INSTALLED:terminals=6,deopt=11,shared=" + sharedMethods.size();
     }
 
     Object interceptPeriodicSingle(XposedInterface.Chain chain) throws Throwable {
@@ -282,9 +311,10 @@ public final class AthenaTerminalGate {
             identity = current.adapter.resolveCandidate(HookUtils.objectArg(chain, 0));
         } catch (Throwable error) {
             recordFailOpen(event(profile, null));
-            return chain.proceed();
+            return proceedForProfile(chain, profile);
         }
-        return shouldBlock(identity, profile) ? null : chain.proceed();
+        return shouldBlock(identity, profile)
+                ? null : proceedForProfile(chain, profile);
     }
 
     Object interceptMemoryGroup(XposedInterface.Chain chain) throws Throwable {
@@ -301,9 +331,95 @@ public final class AthenaTerminalGate {
             identity = current.adapter.resolveGroup(HookUtils.objectArg(chain, 0));
         } catch (Throwable error) {
             recordFailOpen(event(profile, null));
+            return proceedForProfile(chain, profile);
+        }
+        return shouldBlock(identity, profile)
+                ? null : proceedForProfile(chain, profile);
+    }
+
+    Object interceptMemoryShared(XposedInterface.Chain chain) throws Throwable {
+        return interceptMemoryShared(chain, activation);
+    }
+
+    private Object interceptMemoryShared(
+            XposedInterface.Chain chain, Activation current) throws Throwable {
+        return interceptMemoryScalar(chain, current, 6, 9);
+    }
+
+    Object interceptMemoryEntry(XposedInterface.Chain chain) throws Throwable {
+        return interceptMemoryEntry(chain, activation);
+    }
+
+    private Object interceptMemoryEntry(
+            XposedInterface.Chain chain, Activation current) throws Throwable {
+        return interceptMemoryScalar(chain, current, 4, 6);
+    }
+
+    private Object interceptMemoryScalar(
+            XposedInterface.Chain chain,
+            Activation current,
+            int codeIndex,
+            int packageIndex) throws Throwable {
+        if (!isActive(current) || isInMemoryGuardScope()) return chain.proceed();
+        int code;
+        try {
+            code = HookUtils.intArg(chain, codeIndex, -1);
+        } catch (Throwable error) {
+            recordFailOpen(event(unknownActionProfile(-1), null));
             return chain.proceed();
         }
-        return shouldBlock(identity, profile) ? null : chain.proceed();
+        ActionProfile profile = profileForActionCode(code);
+        if (profile == null || profile.path() != KillContext.Path.MEMORY_GUARD) {
+            return chain.proceed();
+        }
+        IdentityResolution identity;
+        try {
+            Object processValue = HookUtils.objectArg(chain, 2);
+            Object packageValue = HookUtils.objectArg(chain, packageIndex);
+            if (!(processValue instanceof String)
+                    || !(packageValue instanceof String)) {
+                recordFailOpen(event(profile, null));
+                return proceedWithinMemoryGuardScope(chain);
+            }
+            identity = current.adapter.resolveScalar(
+                    HookUtils.intArg(chain, 0, -1),
+                    HookUtils.intArg(chain, 1, -1),
+                    (String) processValue,
+                    (String) packageValue);
+        } catch (Throwable error) {
+            recordFailOpen(event(profile, null));
+            return proceedWithinMemoryGuardScope(chain);
+        }
+        return shouldBlock(identity, profile)
+                ? null : proceedWithinMemoryGuardScope(chain);
+    }
+
+    private Object proceedForProfile(XposedInterface.Chain chain, ActionProfile profile)
+            throws Throwable {
+        return profile.path() == KillContext.Path.MEMORY_GUARD
+                ? proceedWithinMemoryGuardScope(chain)
+                : chain.proceed();
+    }
+
+    private boolean isInMemoryGuardScope() {
+        Integer depth = memoryGuardScopeDepth.get();
+        return depth != null && depth.intValue() > 0;
+    }
+
+    private Object proceedWithinMemoryGuardScope(XposedInterface.Chain chain)
+            throws Throwable {
+        Integer previous = memoryGuardScopeDepth.get();
+        int next = previous == null ? 1 : previous.intValue() + 1;
+        memoryGuardScopeDepth.set(next);
+        try {
+            return chain.proceed();
+        } finally {
+            if (previous == null || previous.intValue() <= 0) {
+                memoryGuardScopeDepth.remove();
+            } else {
+                memoryGuardScopeDepth.set(previous);
+            }
+        }
     }
 
     Object interceptMemoryPrerelease(XposedInterface.Chain chain) throws Throwable {
@@ -615,10 +731,31 @@ public final class AthenaTerminalGate {
         }
     }
 
+    private XposedInterface.Hooker hookerFor(
+            AthenaTerminalRuntime.SharedMemoryCapability capability,
+            Activation candidate) {
+        switch (capability) {
+            case MEMORY_SHARED_EXECUTOR:
+                return chain -> interceptMemoryShared(chain, candidate);
+            case MEMORY_SHARED_ENTRY:
+                return chain -> interceptMemoryEntry(chain, candidate);
+            default:
+                throw new AssertionError(capability);
+        }
+    }
+
     private static Method validatedMethod(
             AthenaTerminalRuntime.CapabilityMatrix matrix,
             AthenaTerminalRuntime.Capability capability) {
         Method method = matrix.methodOrNull(capability);
+        return method != null && matrix.matches(capability, method)
+                ? method : null;
+    }
+
+    private static Method validatedSharedMethod(
+            AthenaTerminalRuntime.CapabilityMatrix matrix,
+            AthenaTerminalRuntime.SharedMemoryCapability capability) {
+        Method method = matrix.sharedMemoryMethodOrNull(capability);
         return method != null && matrix.matches(capability, method)
                 ? method : null;
     }
@@ -645,6 +782,16 @@ public final class AthenaTerminalGate {
             for (AthenaTerminalRuntime.DirectCaller caller
                     : AthenaTerminalRuntime.DirectCaller.values()) {
                 if (matrix.callerStatus(caller)
+                        == AthenaTerminalRuntime.Status.LOOKUP_FAILED) {
+                    lookupFailed = true;
+                    break;
+                }
+            }
+        }
+        if (!lookupFailed) {
+            for (AthenaTerminalRuntime.SharedMemoryCapability shared
+                    : matrix.sharedMemoryCapabilities()) {
+                if (matrix.sharedMemoryStatus(shared)
                         == AthenaTerminalRuntime.Status.LOOKUP_FAILED) {
                     lookupFailed = true;
                     break;

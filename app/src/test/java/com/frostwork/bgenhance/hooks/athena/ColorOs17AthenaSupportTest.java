@@ -13,6 +13,7 @@ import com.frostwork.bgenhance.hooks.athena.AthenaTerminalRuntime.AbiProfile;
 import com.frostwork.bgenhance.hooks.athena.AthenaTerminalRuntime.Capability;
 import com.frostwork.bgenhance.hooks.athena.AthenaTerminalRuntime.CapabilityMatrix;
 import com.frostwork.bgenhance.hooks.athena.AthenaTerminalRuntime.DirectCaller;
+import com.frostwork.bgenhance.hooks.athena.AthenaTerminalRuntime.SharedMemoryCapability;
 import com.frostwork.bgenhance.hooks.athena.AthenaTerminalRuntime.Status;
 import com.frostwork.bgenhance.residency.decision.KillContext;
 import com.frostwork.bgenhance.residency.decision.KillDecision;
@@ -110,6 +111,31 @@ public final class ColorOs17AthenaSupportTest {
                 "android.os.Bundle",
                 matrix.callerMethodOrNull(DirectCaller.TOURNAMENT_F0_CALLER)
                         .getParameterTypes()[0].getName());
+
+        assertEquals(
+                Arrays.asList(
+                        SharedMemoryCapability.MEMORY_SHARED_EXECUTOR,
+                        SharedMemoryCapability.MEMORY_SHARED_ENTRY),
+                matrix.sharedMemoryCapabilities());
+        for (SharedMemoryCapability shared : SharedMemoryCapability.values()) {
+            Method target = matrix.sharedMemoryMethodOrNull(shared);
+            assertNotNull(shared.name(), target);
+            assertEquals(ACTION_BASE, target.getDeclaringClass().getName());
+            assertEquals(Modifier.PUBLIC, target.getModifiers());
+            assertEquals(void.class, target.getReturnType());
+            assertEquals(Status.AVAILABLE, matrix.sharedMemoryStatus(shared));
+            assertTrue(shared.name(), matrix.matches(shared, target));
+
+            int matches = 0;
+            for (Method candidate : target.getDeclaringClass().getDeclaredMethods()) {
+                if (matrix.matches(shared, candidate)) matches++;
+            }
+            assertEquals(shared.name(), 1, matches);
+        }
+        assertTrue(matrix.summary().contains(
+                "shared_memory_shared_executor=AVAILABLE"));
+        assertTrue(matrix.summary().contains(
+                "shared_memory_shared_entry=AVAILABLE"));
     }
 
     @Test
@@ -130,6 +156,11 @@ public final class ColorOs17AthenaSupportTest {
         assertFalse(legacyMatrix.matches(
                 Capability.TOURNAMENT_SINGLE,
                 colorOs17Matrix.methodOrNull(Capability.TOURNAMENT_SINGLE)));
+        assertTrue(legacyMatrix.sharedMemoryCapabilities().isEmpty());
+        assertFalse(legacyMatrix.matches(
+                SharedMemoryCapability.MEMORY_SHARED_EXECUTOR,
+                colorOs17Matrix.sharedMemoryMethodOrNull(
+                        SharedMemoryCapability.MEMORY_SHARED_EXECUTOR)));
 
         Map<String, String> memoryOnly = new LinkedHashMap<>();
         memoryOnly.put(ACTION_BASE, actionBaseSource());
@@ -186,6 +217,21 @@ public final class ColorOs17AthenaSupportTest {
         assertEquals(
                 Status.MISSING_METHOD,
                 missingMethodMatrix.status(Capability.MEMORY_PRERELEASE));
+
+        ClassLoader missingSharedEntry = colorOs17LoaderWithSources(
+                Map.of(ACTION_BASE, actionBaseWithoutSharedEntrySource()));
+        CapabilityMatrix missingSharedMatrix =
+                AthenaTerminalRuntime.inspect(missingSharedEntry);
+        assertFalse(missingSharedMatrix.allAvailable());
+        assertEquals(AbiProfile.COLOROS17_CLEAR, missingSharedMatrix.profile());
+        assertEquals(
+                Status.AVAILABLE,
+                missingSharedMatrix.sharedMemoryStatus(
+                        SharedMemoryCapability.MEMORY_SHARED_EXECUTOR));
+        assertEquals(
+                Status.MISSING_METHOD,
+                missingSharedMatrix.sharedMemoryStatus(
+                        SharedMemoryCapability.MEMORY_SHARED_ENTRY));
     }
 
     @Test
@@ -302,7 +348,7 @@ public final class ColorOs17AthenaSupportTest {
                     return true;
                 });
 
-        assertEquals("INSTALLED:terminals=6,deopt=11", gate.install(loader));
+        assertEquals("INSTALLED:terminals=6,deopt=11,shared=2", gate.install(loader));
         assertEquals(
                 Arrays.asList(
                         PERIODIC_OWNER,
@@ -310,7 +356,9 @@ public final class ColorOs17AthenaSupportTest {
                         TOURNAMENT_OWNER,
                         MEMORY_OWNER,
                         MEMORY_OWNER,
-                        MEMORY_OWNER),
+                        MEMORY_OWNER,
+                        ACTION_BASE,
+                        ACTION_BASE),
                 hookedOwners);
         assertEquals(11, deoptimized.size());
         DirectCaller[] callers = DirectCaller.values();
@@ -368,7 +416,184 @@ public final class ColorOs17AthenaSupportTest {
         FakeChain invalidObject = returning(ORIGINAL, owner, new Object(), state);
         assertSame(ORIGINAL, gate.interceptMemorySingle(invalidObject));
         assertEquals(1, invalidObject.proceedCalls());
-        assertEquals(1, diagnostics.failures.size());
+
+        FakeChain sharedProtected = returning(
+                ORIGINAL, null, PID, UID, PROTECTED + ":worker",
+                100, 100, 4008, 4008, "detail", "description", PROTECTED);
+        assertNull(gate.interceptMemoryShared(sharedProtected));
+        assertEquals(0, sharedProtected.proceedCalls());
+
+        FakeChain sharedOtherCategory = returning(
+                ORIGINAL, null, PID, UID, PROTECTED,
+                100, 100, 2002, 2002, "detail", "description", PROTECTED);
+        assertSame(ORIGINAL, gate.interceptMemoryShared(sharedOtherCategory));
+        assertEquals(1, sharedOtherCategory.proceedCalls());
+
+        FakeChain sharedMalformedPackage = returning(
+                ORIGINAL, null, PID, UID, PROTECTED,
+                100, 100, 4008, 4008, "detail", "description", "detail");
+        assertSame(ORIGINAL, gate.interceptMemoryShared(sharedMalformedPackage));
+        assertEquals(1, sharedMalformedPackage.proceedCalls());
+
+        FakeChain sharedInvalidPid = returning(
+                ORIGINAL, null, 0, UID, PROTECTED,
+                100, 100, 4008, 4008, "detail", "description", PROTECTED);
+        assertSame(ORIGINAL, gate.interceptMemoryShared(sharedInvalidPid));
+        assertEquals(1, sharedInvalidPid.proceedCalls());
+
+        FakeChain entryProtected = returning(
+                ORIGINAL, null, PID, UID, PROTECTED + ":worker",
+                100, 4008, 0, PROTECTED, "detail", "description");
+        assertNull(gate.interceptMemoryEntry(entryProtected));
+        assertEquals(0, entryProtected.proceedCalls());
+
+        FakeChain entryOtherCategory = returning(
+                ORIGINAL, null, PID, UID, PROTECTED,
+                100, 2002, 0, PROTECTED, "detail", "description");
+        assertSame(ORIGINAL, gate.interceptMemoryEntry(entryOtherCategory));
+        assertEquals(1, entryOtherCategory.proceedCalls());
+
+        FakeChain entryNonStringPackage = returning(
+                ORIGINAL, null, PID, UID, PROTECTED,
+                100, 4008, 0, Integer.valueOf(1), "detail", "description");
+        assertSame(ORIGINAL, gate.interceptMemoryEntry(entryNonStringPackage));
+        assertEquals(1, entryNonStringPackage.proceedCalls());
+
+        assertEquals(4, diagnostics.failures.size());
+    }
+
+    @Test
+    public void preventsDoubleEvaluationAcrossMemoryReleaserEntryAndSharedExecutor()
+            throws Throwable {
+        ClassLoader loader = colorOs17Loader(Set.of());
+        CapabilityMatrix matrix = AthenaTerminalRuntime.inspect(loader);
+        AthenaIdentityAdapter.Prepared adapter =
+                AthenaIdentityAdapter.prepare(matrix).preparedOrNull();
+        assertNotNull(adapter);
+
+        RecordingDiagnostics diagnostics = new RecordingDiagnostics();
+        RuntimeConfigSnapshot snapshot = snapshot(
+                Map.of(
+                        PROTECTED, policy(PROTECTED, KillPolicy.all()),
+                        ALLOWED, policy(ALLOWED, KillPolicy.none())));
+        AthenaTerminalGate gate = new AthenaTerminalGate(
+                resolverFor(snapshot, Map.of(PROTECTED, UID, ALLOWED, ALLOWED_UID)),
+                diagnostics,
+                adapter,
+                true);
+
+        ProcDetailInfo allowedProc = process(ALLOWED, ALLOWED_UID, PID + 1);
+        Object owner = newMemoryOwner(loader, 4008);
+        Object allowedCandidate = newCandidate(loader, allowedProc);
+        Object state = loader.loadClass(STATE_TYPE).getDeclaredConstructor().newInstance();
+
+        FakeChain nestedShared = returning(
+                ORIGINAL, null, PID + 1, ALLOWED_UID, ALLOWED + ":worker",
+                100, 100, 4008, 4008, "detail", "description", ALLOWED);
+        FakeChain nestedEntry = new FakeChain(
+                null,
+                ignored -> gate.interceptMemoryShared(nestedShared),
+                PID + 1, ALLOWED_UID, ALLOWED + ":worker",
+                100, 4008, 0, ALLOWED, "detail", "description");
+        FakeChain outerSingle = new FakeChain(
+                owner,
+                ignored -> gate.interceptMemoryEntry(nestedEntry),
+                allowedCandidate, state);
+
+        assertSame(ORIGINAL, gate.interceptMemorySingle(outerSingle));
+        assertEquals(1, outerSingle.proceedCalls());
+        assertEquals(1, nestedEntry.proceedCalls());
+        assertEquals(1, nestedShared.proceedCalls());
+        assertEquals(1, diagnostics.decisions.size());
+
+        FakeChain standaloneProtected = returning(
+                ORIGINAL, null, PID, UID, PROTECTED,
+                100, 100, 4008, 4008, "detail", "description", PROTECTED);
+        assertNull(gate.interceptMemoryShared(standaloneProtected));
+        assertEquals(0, standaloneProtected.proceedCalls());
+        assertEquals(2, diagnostics.decisions.size());
+
+        FakeChain entryNestedShared = returning(
+                ORIGINAL, null, PID + 1, ALLOWED_UID, ALLOWED,
+                100, 100, 4008, 4008, "detail", "description", ALLOWED);
+        FakeChain entryOuter = new FakeChain(
+                null,
+                ignored -> gate.interceptMemoryShared(entryNestedShared),
+                PID + 1, ALLOWED_UID, ALLOWED,
+                100, 4008, 0, ALLOWED, "detail", "description");
+        assertSame(ORIGINAL, gate.interceptMemoryEntry(entryOuter));
+        assertEquals(1, entryOuter.proceedCalls());
+        assertEquals(1, entryNestedShared.proceedCalls());
+        assertEquals(3, diagnostics.decisions.size());
+
+        RuntimeException vendorFailure = new RuntimeException("vendor kill error");
+        FakeChain throwingEntry = new FakeChain(
+                null,
+                ignored -> { throw vendorFailure; },
+                PID + 1, ALLOWED_UID, ALLOWED,
+                100, 4008, 0, ALLOWED, "detail", "description");
+        FakeChain throwingSingle = new FakeChain(
+                owner,
+                ignored -> gate.interceptMemoryEntry(throwingEntry),
+                allowedCandidate, state);
+        try {
+            gate.interceptMemorySingle(throwingSingle);
+            throw new AssertionError("vendor exception must propagate");
+        } catch (RuntimeException error) {
+            assertSame(vendorFailure, error);
+        }
+        assertEquals(1, throwingSingle.proceedCalls());
+        assertEquals(1, throwingEntry.proceedCalls());
+
+        FakeChain afterException = returning(
+                ORIGINAL, null, PID, UID, PROTECTED,
+                100, 100, 4008, 4008, "detail", "description", PROTECTED);
+        assertNull(gate.interceptMemoryShared(afterException));
+        assertEquals(0, afterException.proceedCalls());
+    }
+
+    @Test
+    public void sharedExecutorPartialInstallFailureLeavesGateInactive() throws Throwable {
+        ClassLoader loader = colorOs17Loader(Set.of());
+        for (int failingCall : new int[]{7, 8}) {
+            String expectedName = failingCall == 7
+                    ? SharedMemoryCapability.MEMORY_SHARED_EXECUTOR.name()
+                    : SharedMemoryCapability.MEMORY_SHARED_ENTRY.name();
+            for (int failingCount : new int[]{0, 2}) {
+                AtomicInteger installCalls = new AtomicInteger();
+                AtomicInteger decisions = new AtomicInteger();
+                AthenaTerminalGate gate = new AthenaTerminalGate(
+                        (target, profile) -> {
+                            decisions.incrementAndGet();
+                            return null;
+                        },
+                        new RecordingDiagnostics(),
+                        (className, targetLoader, matcher, hooker) -> {
+                            int call = installCalls.incrementAndGet();
+                            return call == failingCall ? failingCount : 1;
+                        },
+                        AthenaIdentityAdapter::prepare,
+                        method -> true);
+
+                String status = gate.install(loader);
+                assertEquals(
+                        "FAILED_FAIL_OPEN:PARTIAL=" + expectedName + ",count=" + failingCount,
+                        status);
+                assertEquals(failingCall, installCalls.get());
+
+                FakeChain shared = returning(
+                        ORIGINAL, null, PID, UID, PROTECTED,
+                        100, 100, 4008, 4008, "detail", "description", PROTECTED);
+                FakeChain entry = returning(
+                        ORIGINAL, null, PID, UID, PROTECTED,
+                        100, 4008, 0, PROTECTED, "detail", "description");
+                assertSame(ORIGINAL, gate.interceptMemoryShared(shared));
+                assertSame(ORIGINAL, gate.interceptMemoryEntry(entry));
+                assertEquals(1, shared.proceedCalls());
+                assertEquals(1, entry.proceedCalls());
+                assertEquals(0, decisions.get());
+            }
+        }
     }
 
     private ClassLoader colorOs17Loader(Set<String> extraBlocked) {
@@ -483,6 +708,26 @@ public final class ColorOs17AthenaSupportTest {
                 + "    public c(int code) { this.code = code; }\n"
                 + "    public int E() { return code; }\n"
                 + "    public void setCode(int code) { this.code = code; }\n"
+                + "    public void h(int pid, int uid, String proc, int p3, int p4, int origCode, int effCode, String detail, String desc, String pkg) {}\n"
+                + "    public void i(int pid, int uid, String proc, int p3, int effCode, int p5, String pkg, String detail, String desc) {}\n"
+                + "    public void h(String decoy) {}\n"
+                + "    public static void h(int pid, int uid, String proc, int p3, int p4, int origCode, int effCode, String detail, String desc, String pkg, boolean decoy) {}\n"
+                + "    public static void h(Integer pid, int uid, String proc, int p3, int p4, int origCode, int effCode, String detail, String desc, String pkg) {}\n"
+                + "    public boolean h(int pid, int uid, String proc, int p3, int p4, int origCode, int effCode, String detail, String desc, CharSequence pkg) { return false; }\n"
+                + "    public void i(String decoy) {}\n"
+                + "    public static void i(int pid, int uid, String proc, int p3, int effCode, int p5, String pkg, String detail, String desc, boolean decoy) {}\n"
+                + "    public static void i(Integer pid, int uid, String proc, int p3, int effCode, int p5, String pkg, String detail, String desc) {}\n"
+                + "    private void i(int pid, int uid, String proc, int p3, int effCode, int p5, String pkg, CharSequence detail, String desc) {}\n"
+                + "}\n";
+    }
+
+    private static String actionBaseWithoutSharedEntrySource() {
+        return "package com.oplus.athena.systemservice.action.prockill.clear;\n"
+                + "public class c {\n"
+                + "    private int code;\n"
+                + "    public c(int code) { this.code = code; }\n"
+                + "    public int E() { return code; }\n"
+                + "    public void h(int pid, int uid, String proc, int p3, int p4, int origCode, int effCode, String detail, String desc, String pkg) {}\n"
                 + "}\n";
     }
 
@@ -492,6 +737,8 @@ public final class ColorOs17AthenaSupportTest {
                 + "    private int code;\n"
                 + "    public c(int code) { this.code = code; }\n"
                 + "    public int D() { return code; }\n"
+                + "    public void h(int pid, int uid, String proc, int p3, int p4, int origCode, int effCode, String detail, String desc, String pkg) {}\n"
+                + "    public void i(int pid, int uid, String proc, int p3, int effCode, int p5, String pkg, String detail, String desc) {}\n"
                 + "}\n";
     }
 

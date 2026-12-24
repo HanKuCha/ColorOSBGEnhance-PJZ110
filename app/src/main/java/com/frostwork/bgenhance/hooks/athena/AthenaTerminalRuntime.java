@@ -2,8 +2,10 @@ package com.frostwork.bgenhance.hooks.athena;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -33,7 +35,12 @@ public final class AthenaTerminalRuntime {
         for (DirectCaller caller : DirectCaller.values()) {
             callers.put(caller, resolve(profile.spec(caller), loader));
         }
-        return new CapabilityMatrix(profile, capabilities, callers);
+        EnumMap<SharedMemoryCapability, Entry> shared =
+                new EnumMap<>(SharedMemoryCapability.class);
+        for (SharedMemoryCapability sharedCapability : profile.sharedMemoryCapabilities()) {
+            shared.put(sharedCapability, resolve(profile.spec(sharedCapability), loader));
+        }
+        return new CapabilityMatrix(profile, capabilities, callers, shared);
     }
 
     private static boolean isBetterDiagnostic(
@@ -62,6 +69,13 @@ public final class AthenaTerminalRuntime {
                 && matchesExact(profile.spec(caller), method);
     }
 
+    public static boolean matches(
+            AbiProfile profile, SharedMemoryCapability capability, Method method) {
+        return profile != null
+                && capability != null
+                && matchesExact(profile.spec(capability), method);
+    }
+
     public static boolean matches(Capability capability, Method method) {
         if (capability == null || method == null) return false;
         for (AbiProfile profile : AbiProfile.values()) {
@@ -74,6 +88,14 @@ public final class AthenaTerminalRuntime {
         if (caller == null || method == null) return false;
         for (AbiProfile profile : AbiProfile.values()) {
             if (matches(profile, caller, method)) return true;
+        }
+        return false;
+    }
+
+    public static boolean matches(SharedMemoryCapability capability, Method method) {
+        if (capability == null || method == null) return false;
+        for (AbiProfile profile : AbiProfile.values()) {
+            if (matches(profile, capability, method)) return true;
         }
         return false;
     }
@@ -332,6 +354,11 @@ public final class AthenaTerminalRuntime {
         @Override public int modifiers() { return modifiers; }
     }
 
+    public enum SharedMemoryCapability {
+        MEMORY_SHARED_EXECUTOR,
+        MEMORY_SHARED_ENTRY
+    }
+
     public enum Status {
         AVAILABLE,
         MISSING_CLASS,
@@ -349,7 +376,8 @@ public final class AthenaTerminalRuntime {
                 "b4.l",
                 "D",
                 legacyCapabilities(),
-                legacyCallers()),
+                legacyCallers(),
+                new EnumMap<>(SharedMemoryCapability.class)),
         LEGACY_X3_A4(
                 "legacy_x3_a4",
                 "a4.t",
@@ -358,7 +386,8 @@ public final class AthenaTerminalRuntime {
                 "x3.m",
                 "D",
                 legacyX3A4Capabilities(),
-                legacyX3A4Callers()),
+                legacyX3A4Callers(),
+                new EnumMap<>(SharedMemoryCapability.class)),
         COLOROS17_CLEAR(
                 "coloros17_clear",
                 COLOROS17_MEMORY_OWNER,
@@ -367,7 +396,8 @@ public final class AthenaTerminalRuntime {
                 COLOROS17_CLEAR_PACKAGE + "c",
                 "E",
                 colorOs17Capabilities(),
-                colorOs17Callers());
+                colorOs17Callers(),
+                colorOs17SharedMemoryCapabilities());
 
         private final String id;
         private final String memoryOwner;
@@ -377,6 +407,8 @@ public final class AthenaTerminalRuntime {
         private final String actionCodeMethodName;
         private final Map<Capability, MethodSpec> capabilities;
         private final Map<DirectCaller, MethodSpec> callers;
+        private final Map<SharedMemoryCapability, MethodSpec> sharedMemoryCapabilities;
+        private final List<SharedMemoryCapability> sharedMemoryCapabilityOrder;
 
         AbiProfile(
                 String id,
@@ -386,7 +418,8 @@ public final class AthenaTerminalRuntime {
                 String actionCodeDeclaringClass,
                 String actionCodeMethodName,
                 EnumMap<Capability, MethodSpec> capabilities,
-                EnumMap<DirectCaller, MethodSpec> callers) {
+                EnumMap<DirectCaller, MethodSpec> callers,
+                EnumMap<SharedMemoryCapability, MethodSpec> sharedMemoryCapabilities) {
             this.id = Objects.requireNonNull(id, "id");
             this.memoryOwner = Objects.requireNonNull(memoryOwner, "memoryOwner");
             this.actionFieldName = Objects.requireNonNull(actionFieldName, "actionFieldName");
@@ -401,6 +434,11 @@ public final class AthenaTerminalRuntime {
             }
             this.capabilities = Collections.unmodifiableMap(new EnumMap<>(capabilities));
             this.callers = Collections.unmodifiableMap(new EnumMap<>(callers));
+            this.sharedMemoryCapabilities = Collections.unmodifiableMap(
+                    new EnumMap<>(Objects.requireNonNull(
+                            sharedMemoryCapabilities, "sharedMemoryCapabilities")));
+            this.sharedMemoryCapabilityOrder = Collections.unmodifiableList(
+                    new ArrayList<>(this.sharedMemoryCapabilities.keySet()));
         }
 
         public String id() { return id; }
@@ -409,6 +447,9 @@ public final class AthenaTerminalRuntime {
         public String actionFieldType() { return actionFieldType; }
         public String actionCodeDeclaringClass() { return actionCodeDeclaringClass; }
         public String actionCodeMethodName() { return actionCodeMethodName; }
+        public List<SharedMemoryCapability> sharedMemoryCapabilities() {
+            return sharedMemoryCapabilityOrder;
+        }
 
         MethodSpec spec(Capability capability) {
             return capabilities.get(Objects.requireNonNull(capability, "capability"));
@@ -416,6 +457,11 @@ public final class AthenaTerminalRuntime {
 
         MethodSpec spec(DirectCaller caller) {
             return callers.get(Objects.requireNonNull(caller, "caller"));
+        }
+
+        MethodSpec spec(SharedMemoryCapability capability) {
+            return sharedMemoryCapabilities.get(
+                    Objects.requireNonNull(capability, "capability"));
         }
     }
 
@@ -803,21 +849,67 @@ public final class AthenaTerminalRuntime {
         return specs;
     }
 
+    private static EnumMap<SharedMemoryCapability, MethodSpec>
+            colorOs17SharedMemoryCapabilities() {
+        String sharedOwner = COLOROS17_CLEAR_PACKAGE + "c";
+        EnumMap<SharedMemoryCapability, MethodSpec> specs =
+                new EnumMap<>(SharedMemoryCapability.class);
+        specs.put(SharedMemoryCapability.MEMORY_SHARED_EXECUTOR, new ResolvedSpec(
+                sharedOwner,
+                "h",
+                Modifier.PUBLIC,
+                "void",
+                "int",
+                "int",
+                "java.lang.String",
+                "int",
+                "int",
+                "int",
+                "int",
+                "java.lang.String",
+                "java.lang.String",
+                "java.lang.String"));
+        specs.put(SharedMemoryCapability.MEMORY_SHARED_ENTRY, new ResolvedSpec(
+                sharedOwner,
+                "i",
+                Modifier.PUBLIC,
+                "void",
+                "int",
+                "int",
+                "java.lang.String",
+                "int",
+                "int",
+                "int",
+                "java.lang.String",
+                "java.lang.String",
+                "java.lang.String"));
+        return specs;
+    }
+
     public static final class CapabilityMatrix {
         private final AbiProfile profile;
         private final Map<Capability, Entry> capabilities;
         private final Map<DirectCaller, Entry> callers;
+        private final Map<SharedMemoryCapability, Entry> sharedMemoryCapabilities;
 
         private CapabilityMatrix(
                 AbiProfile profile,
                 EnumMap<Capability, Entry> capabilities,
-                EnumMap<DirectCaller, Entry> callers) {
+                EnumMap<DirectCaller, Entry> callers,
+                EnumMap<SharedMemoryCapability, Entry> sharedMemoryCapabilities) {
             this.profile = Objects.requireNonNull(profile, "profile");
             this.capabilities = Collections.unmodifiableMap(new EnumMap<>(capabilities));
             this.callers = Collections.unmodifiableMap(new EnumMap<>(callers));
+            this.sharedMemoryCapabilities = Collections.unmodifiableMap(
+                    new EnumMap<>(Objects.requireNonNull(
+                            sharedMemoryCapabilities, "sharedMemoryCapabilities")));
         }
 
         public AbiProfile profile() { return profile; }
+
+        public List<SharedMemoryCapability> sharedMemoryCapabilities() {
+            return profile.sharedMemoryCapabilities();
+        }
 
         public boolean matches(Capability capability, Method method) {
             return AthenaTerminalRuntime.matches(profile, capability, method);
@@ -825,6 +917,10 @@ public final class AthenaTerminalRuntime {
 
         public boolean matches(DirectCaller caller, Method method) {
             return AthenaTerminalRuntime.matches(profile, caller, method);
+        }
+
+        public boolean matches(SharedMemoryCapability capability, Method method) {
+            return AthenaTerminalRuntime.matches(profile, capability, method);
         }
 
         public Status status(Capability capability) {
@@ -847,12 +943,30 @@ public final class AthenaTerminalRuntime {
             return entry == null ? null : entry.method;
         }
 
+        public Status sharedMemoryStatus(SharedMemoryCapability capability) {
+            Objects.requireNonNull(capability, "capability");
+            if (!profile.sharedMemoryCapabilities.containsKey(capability)) {
+                return Status.MISSING_METHOD;
+            }
+            Entry entry = sharedMemoryCapabilities.get(capability);
+            return entry == null ? Status.LOOKUP_FAILED : entry.status;
+        }
+
+        public Method sharedMemoryMethodOrNull(SharedMemoryCapability capability) {
+            Entry entry = sharedMemoryCapabilities.get(
+                    Objects.requireNonNull(capability, "capability"));
+            return entry == null ? null : entry.method;
+        }
+
         public boolean allAvailable() {
             for (Capability capability : Capability.values()) {
                 if (status(capability) != Status.AVAILABLE) return false;
             }
             for (DirectCaller caller : DirectCaller.values()) {
                 if (callerStatus(caller) != Status.AVAILABLE) return false;
+            }
+            for (SharedMemoryCapability shared : profile.sharedMemoryCapabilities()) {
+                if (sharedMemoryStatus(shared) != Status.AVAILABLE) return false;
             }
             return true;
         }
@@ -865,6 +979,9 @@ public final class AthenaTerminalRuntime {
             for (DirectCaller caller : DirectCaller.values()) {
                 if (callerStatus(caller) == Status.AVAILABLE) count++;
             }
+            for (SharedMemoryCapability shared : profile.sharedMemoryCapabilities()) {
+                if (sharedMemoryStatus(shared) == Status.AVAILABLE) count++;
+            }
             return count;
         }
 
@@ -875,6 +992,9 @@ public final class AthenaTerminalRuntime {
             }
             for (DirectCaller caller : DirectCaller.values()) {
                 if (callerStatus(caller) != Status.MISSING_CLASS) count++;
+            }
+            for (SharedMemoryCapability shared : profile.sharedMemoryCapabilities()) {
+                if (sharedMemoryStatus(shared) != Status.MISSING_CLASS) count++;
             }
             return count;
         }
@@ -887,6 +1007,9 @@ public final class AthenaTerminalRuntime {
             for (DirectCaller caller : DirectCaller.values()) {
                 if (callerStatus(caller) == Status.LOOKUP_FAILED) count++;
             }
+            for (SharedMemoryCapability shared : profile.sharedMemoryCapabilities()) {
+                if (sharedMemoryStatus(shared) == Status.LOOKUP_FAILED) count++;
+            }
             return count;
         }
 
@@ -898,6 +1021,9 @@ public final class AthenaTerminalRuntime {
             }
             for (DirectCaller caller : DirectCaller.values()) {
                 appendSummary(out, "caller_" + caller.name(), callerStatus(caller));
+            }
+            for (SharedMemoryCapability shared : profile.sharedMemoryCapabilities()) {
+                appendSummary(out, "shared_" + shared.name(), sharedMemoryStatus(shared));
             }
             return out.toString();
         }
