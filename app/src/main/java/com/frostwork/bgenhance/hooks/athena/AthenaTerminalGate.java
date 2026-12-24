@@ -169,7 +169,7 @@ public final class AthenaTerminalGate {
             for (int index = 0; index < capabilities.length; index++) {
                 AthenaTerminalRuntime.Capability capability = capabilities[index];
                 int count = hookInstaller.hookMatching(
-                        capability.owner(),
+                        terminalMethods.get(index).getDeclaringClass().getName(),
                         loader,
                         terminalMethods.get(index)::equals,
                         hookerFor(capability, candidate));
@@ -619,7 +619,7 @@ public final class AthenaTerminalGate {
             AthenaTerminalRuntime.CapabilityMatrix matrix,
             AthenaTerminalRuntime.Capability capability) {
         Method method = matrix.methodOrNull(capability);
-        return method != null && AthenaTerminalRuntime.matches(capability, method)
+        return method != null && matrix.matches(capability, method)
                 ? method : null;
     }
 
@@ -627,7 +627,7 @@ public final class AthenaTerminalGate {
             AthenaTerminalRuntime.CapabilityMatrix matrix,
             AthenaTerminalRuntime.DirectCaller caller) {
         Method method = matrix.callerMethodOrNull(caller);
-        return method != null && AthenaTerminalRuntime.matches(caller, method)
+        return method != null && matrix.matches(caller, method)
                 ? method : null;
     }
 

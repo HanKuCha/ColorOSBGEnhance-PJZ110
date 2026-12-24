@@ -52,7 +52,7 @@ public final class AthenaIdentityAdapter {
             CandidateAccessors candidate = CandidateAccessors.create(
                     processCandidateType, processType);
             GroupAccessors group = GroupAccessors.create(groupType);
-            OwnerAccessors owner = OwnerAccessors.create(memoryOwnerType);
+            OwnerAccessors owner = OwnerAccessors.create(memoryOwnerType, matrix.profile());
             return Preparation.ready(new Prepared(
                     processType,
                     processCandidateType,
@@ -75,7 +75,7 @@ public final class AthenaIdentityAdapter {
             AthenaTerminalRuntime.CapabilityMatrix matrix,
             AthenaTerminalRuntime.Capability capability) {
         Method method = matrix.methodOrNull(capability);
-        if (method == null || !AthenaTerminalRuntime.matches(capability, method)) {
+        if (method == null || !matrix.matches(capability, method)) {
             throw new IllegalStateException("missing validated capability " + capability);
         }
         return method;
@@ -472,19 +472,24 @@ public final class AthenaIdentityAdapter {
             this.actionCode = actionCode;
         }
 
-        private static OwnerAccessors create(Class<?> ownerType)
+        private static OwnerAccessors create(
+                Class<?> ownerType, AthenaTerminalRuntime.AbiProfile profile)
                 throws NoSuchFieldException, NoSuchMethodException, InvalidAccessorException {
-            Field action = ownerType.getDeclaredField("d");
+            if (profile == null || !profile.memoryOwnerClass().equals(ownerType.getName())) {
+                throw new InvalidAccessorException();
+            }
+            Field action = ownerType.getDeclaredField(profile.actionFieldName());
             Class<?> actionType = action.getType();
             if (action.getDeclaringClass() != ownerType
                     || action.getModifiers() != (Modifier.PRIVATE | Modifier.FINAL)
-                    || !"b4.v0".equals(actionType.getName())) {
+                    || !profile.actionFieldType().equals(actionType.getName())) {
                 throw new InvalidAccessorException();
             }
             action.setAccessible(true);
 
-            Method actionCode = actionType.getMethod("D");
-            if (!"b4.l".equals(actionCode.getDeclaringClass().getName())
+            Method actionCode = actionType.getMethod(profile.actionCodeMethodName());
+            if (!profile.actionCodeDeclaringClass().equals(
+                    actionCode.getDeclaringClass().getName())
                     || actionCode.getModifiers() != Modifier.PUBLIC
                     || actionCode.getReturnType() != int.class
                     || actionCode.getParameterTypes().length != 0) {

@@ -13,23 +13,69 @@ public final class AthenaTerminalRuntime {
     private AthenaTerminalRuntime() {}
 
     public static CapabilityMatrix inspect(ClassLoader loader) {
+        CapabilityMatrix best = null;
+        for (AbiProfile profile : AbiProfile.values()) {
+            CapabilityMatrix candidate = inspectProfile(profile, loader);
+            if (candidate.allAvailable()) return candidate;
+            if (best == null || isBetterDiagnostic(candidate, best)) {
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    private static CapabilityMatrix inspectProfile(AbiProfile profile, ClassLoader loader) {
         EnumMap<Capability, Entry> capabilities = new EnumMap<>(Capability.class);
         for (Capability capability : Capability.values()) {
-            capabilities.put(capability, resolve(capability, loader));
+            capabilities.put(capability, resolve(profile.spec(capability), loader));
         }
         EnumMap<DirectCaller, Entry> callers = new EnumMap<>(DirectCaller.class);
         for (DirectCaller caller : DirectCaller.values()) {
-            callers.put(caller, resolve(caller, loader));
+            callers.put(caller, resolve(profile.spec(caller), loader));
         }
-        return new CapabilityMatrix(capabilities, callers);
+        return new CapabilityMatrix(profile, capabilities, callers);
+    }
+
+    private static boolean isBetterDiagnostic(
+            CapabilityMatrix candidate, CapabilityMatrix current) {
+        if (candidate.availableCount() != current.availableCount()) {
+            return candidate.availableCount() > current.availableCount();
+        }
+        if (candidate.foundClassCount() != current.foundClassCount()) {
+            return candidate.foundClassCount() > current.foundClassCount();
+        }
+        if (candidate.lookupFailedCount() != current.lookupFailedCount()) {
+            return candidate.lookupFailedCount() > current.lookupFailedCount();
+        }
+        return false;
+    }
+
+    public static boolean matches(AbiProfile profile, Capability capability, Method method) {
+        return profile != null
+                && capability != null
+                && matchesExact(profile.spec(capability), method);
+    }
+
+    public static boolean matches(AbiProfile profile, DirectCaller caller, Method method) {
+        return profile != null
+                && caller != null
+                && matchesExact(profile.spec(caller), method);
     }
 
     public static boolean matches(Capability capability, Method method) {
-        return matchesExact(capability, method);
+        if (capability == null || method == null) return false;
+        for (AbiProfile profile : AbiProfile.values()) {
+            if (matches(profile, capability, method)) return true;
+        }
+        return false;
     }
 
     public static boolean matches(DirectCaller caller, Method method) {
-        return matchesExact(caller, method);
+        if (caller == null || method == null) return false;
+        for (AbiProfile profile : AbiProfile.values()) {
+            if (matches(profile, caller, method)) return true;
+        }
+        return false;
     }
 
     private static boolean matchesExact(MethodSpec spec, Method method) {
@@ -294,15 +340,308 @@ public final class AthenaTerminalRuntime {
         LOOKUP_FAILED
     }
 
+    public enum AbiProfile {
+        LEGACY_B4_E4(
+                "legacy_b4_e4",
+                "e4.t",
+                "d",
+                "b4.v0",
+                "b4.l",
+                "D",
+                legacyCapabilities(),
+                legacyCallers()),
+        COLOROS17_CLEAR(
+                "coloros17_clear",
+                COLOROS17_MEMORY_OWNER,
+                "d",
+                COLOROS17_CLEAR_PACKAGE + "k",
+                COLOROS17_CLEAR_PACKAGE + "c",
+                "E",
+                colorOs17Capabilities(),
+                colorOs17Callers());
+
+        private final String id;
+        private final String memoryOwner;
+        private final String actionFieldName;
+        private final String actionFieldType;
+        private final String actionCodeDeclaringClass;
+        private final String actionCodeMethodName;
+        private final Map<Capability, MethodSpec> capabilities;
+        private final Map<DirectCaller, MethodSpec> callers;
+
+        AbiProfile(
+                String id,
+                String memoryOwner,
+                String actionFieldName,
+                String actionFieldType,
+                String actionCodeDeclaringClass,
+                String actionCodeMethodName,
+                EnumMap<Capability, MethodSpec> capabilities,
+                EnumMap<DirectCaller, MethodSpec> callers) {
+            this.id = Objects.requireNonNull(id, "id");
+            this.memoryOwner = Objects.requireNonNull(memoryOwner, "memoryOwner");
+            this.actionFieldName = Objects.requireNonNull(actionFieldName, "actionFieldName");
+            this.actionFieldType = Objects.requireNonNull(actionFieldType, "actionFieldType");
+            this.actionCodeDeclaringClass = Objects.requireNonNull(
+                    actionCodeDeclaringClass, "actionCodeDeclaringClass");
+            this.actionCodeMethodName = Objects.requireNonNull(
+                    actionCodeMethodName, "actionCodeMethodName");
+            if (capabilities.size() != Capability.values().length
+                    || callers.size() != DirectCaller.values().length) {
+                throw new IllegalArgumentException("incomplete ABI profile " + id);
+            }
+            this.capabilities = Collections.unmodifiableMap(new EnumMap<>(capabilities));
+            this.callers = Collections.unmodifiableMap(new EnumMap<>(callers));
+        }
+
+        public String id() { return id; }
+        public String memoryOwnerClass() { return memoryOwner; }
+        public String actionFieldName() { return actionFieldName; }
+        public String actionFieldType() { return actionFieldType; }
+        public String actionCodeDeclaringClass() { return actionCodeDeclaringClass; }
+        public String actionCodeMethodName() { return actionCodeMethodName; }
+
+        MethodSpec spec(Capability capability) {
+            return capabilities.get(Objects.requireNonNull(capability, "capability"));
+        }
+
+        MethodSpec spec(DirectCaller caller) {
+            return callers.get(Objects.requireNonNull(caller, "caller"));
+        }
+    }
+
+    private static final String COLOROS17_CLEAR_PACKAGE =
+            "com.oplus.athena.systemservice.action.prockill.clear.";
+    private static final String COLOROS17_MEMORY_OWNER =
+            COLOROS17_CLEAR_PACKAGE + "releasememory.MemoryReleaser";
+
+    private static EnumMap<Capability, MethodSpec> legacyCapabilities() {
+        EnumMap<Capability, MethodSpec> specs = new EnumMap<>(Capability.class);
+        for (Capability capability : Capability.values()) {
+            specs.put(capability, new ResolvedSpec(
+                    capability.owner(),
+                    capability.methodName(),
+                    capability.modifiers(),
+                    capability.returnType(),
+                    capability.parameterTypes()));
+        }
+        return specs;
+    }
+
+    private static EnumMap<DirectCaller, MethodSpec> legacyCallers() {
+        EnumMap<DirectCaller, MethodSpec> specs = new EnumMap<>(DirectCaller.class);
+        for (DirectCaller caller : DirectCaller.values()) {
+            specs.put(caller, new ResolvedSpec(
+                    caller.owner(),
+                    caller.methodName(),
+                    caller.modifiers(),
+                    caller.returnType(),
+                    caller.parameterTypes()));
+        }
+        return specs;
+    }
+
+    private static EnumMap<Capability, MethodSpec> colorOs17Capabilities() {
+        String periodicOwner = COLOROS17_CLEAR_PACKAGE + "m";
+        String tournamentOwner = COLOROS17_CLEAR_PACKAGE + "e";
+        String groupType = COLOROS17_CLEAR_PACKAGE + "releasememory.c";
+        EnumMap<Capability, MethodSpec> specs = new EnumMap<>(Capability.class);
+        specs.put(Capability.PERIODIC_SINGLE, new ResolvedSpec(
+                periodicOwner,
+                "h",
+                Modifier.PRIVATE,
+                "void",
+                "java.lang.String",
+                "int",
+                "com.oplus.app.athena.ProcDetailInfo",
+                "com.oplus.app.athena.ClearRecord"));
+        specs.put(Capability.PERIODIC_LIST, new ResolvedSpec(
+                periodicOwner,
+                "l",
+                Modifier.PRIVATE,
+                "void",
+                "java.util.List",
+                "com.oplus.app.athena.ClearRecord",
+                "com.oplus.app.athena.KeepRecord",
+                "int"));
+        specs.put(Capability.TOURNAMENT_SINGLE, new ResolvedSpec(
+                tournamentOwner,
+                "I0",
+                Modifier.PRIVATE,
+                "void",
+                "com.oplus.app.athena.ProcDetailInfo",
+                "com.oplus.app.athena.ClearRecord",
+                "com.oplus.app.athena.KeepRecord",
+                "int",
+                "int",
+                "java.lang.String"));
+        specs.put(Capability.MEMORY_SINGLE, new ResolvedSpec(
+                COLOROS17_MEMORY_OWNER,
+                "S0",
+                Modifier.PRIVATE,
+                "void",
+                "s1.z",
+                "s1.y"));
+        specs.put(Capability.MEMORY_GROUP, new ResolvedSpec(
+                COLOROS17_MEMORY_OWNER,
+                "R0",
+                Modifier.PRIVATE,
+                "void",
+                groupType,
+                "s1.y",
+                "r0.a"));
+        specs.put(Capability.MEMORY_PRERELEASE, new ResolvedSpec(
+                COLOROS17_MEMORY_OWNER,
+                "h1",
+                Modifier.PRIVATE,
+                "java.util.List",
+                "java.util.List",
+                "java.util.Map",
+                "s1.y",
+                "java.util.Map"));
+        return specs;
+    }
+
+    private static EnumMap<DirectCaller, MethodSpec> colorOs17Callers() {
+        String periodicOwner = COLOROS17_CLEAR_PACKAGE + "m";
+        String tournamentOwner = COLOROS17_CLEAR_PACKAGE + "e";
+        EnumMap<DirectCaller, MethodSpec> specs = new EnumMap<>(DirectCaller.class);
+        specs.put(DirectCaller.PERIODIC_SINGLE_CALLER, new ResolvedSpec(
+                periodicOwner,
+                "j",
+                Modifier.PRIVATE,
+                "void",
+                "java.util.List",
+                "java.util.Map",
+                "com.oplus.app.athena.ClearRecord",
+                "com.oplus.app.athena.KeepRecord",
+                "int"));
+        specs.put(DirectCaller.PERIODIC_LIST_CALLER, new ResolvedSpec(
+                periodicOwner,
+                "k",
+                Modifier.PUBLIC,
+                "void"));
+        specs.put(DirectCaller.TOURNAMENT_D0_CALLER, new ResolvedSpec(
+                tournamentOwner,
+                "J0",
+                Modifier.PRIVATE,
+                "void",
+                "android.os.Bundle",
+                "int",
+                "int",
+                "java.lang.String",
+                "int",
+                "java.lang.String"));
+        specs.put(DirectCaller.TOURNAMENT_E0_CALLER, new ResolvedSpec(
+                tournamentOwner,
+                "K0",
+                Modifier.PRIVATE,
+                "void",
+                "android.os.Bundle",
+                "int",
+                "int",
+                "java.lang.String",
+                "int",
+                "java.lang.String"));
+        specs.put(DirectCaller.TOURNAMENT_F0_CALLER, new ResolvedSpec(
+                tournamentOwner,
+                "M0",
+                Modifier.PRIVATE,
+                "void",
+                "android.os.Bundle",
+                "java.util.ArrayList",
+                "java.lang.String",
+                "int",
+                "java.lang.String",
+                "int"));
+        specs.put(DirectCaller.TOURNAMENT_P0_CALLER, new ResolvedSpec(
+                tournamentOwner,
+                "W0",
+                Modifier.PRIVATE,
+                "void",
+                "java.util.ArrayList",
+                "int",
+                "java.lang.String"));
+        specs.put(DirectCaller.TOURNAMENT_R0_CALLER, new ResolvedSpec(
+                tournamentOwner,
+                "Y0",
+                Modifier.PRIVATE,
+                "void",
+                "com.oplus.app.athena.ClearRecord",
+                "com.oplus.app.athena.KeepRecord",
+                "int",
+                "int",
+                "java.lang.String",
+                "boolean",
+                "int",
+                "java.lang.String"));
+        specs.put(DirectCaller.TOURNAMENT_S0_CALLER, new ResolvedSpec(
+                tournamentOwner,
+                "Z0",
+                Modifier.PRIVATE,
+                "void",
+                "com.oplus.app.athena.ClearRecord",
+                "com.oplus.app.athena.KeepRecord",
+                "java.util.ArrayList",
+                "boolean",
+                "int",
+                "java.lang.String"));
+        specs.put(DirectCaller.TOURNAMENT_Z0_CALLER, new ResolvedSpec(
+                tournamentOwner,
+                "E0",
+                Modifier.PRIVATE,
+                "void",
+                "com.oplus.app.athena.ClearRecord",
+                "com.oplus.app.athena.KeepRecord",
+                "int",
+                "int",
+                "java.lang.String",
+                "int",
+                "java.lang.String"));
+        specs.put(DirectCaller.MEMORY_PRERELEASE_CALLER, new ResolvedSpec(
+                COLOROS17_MEMORY_OWNER,
+                "J",
+                Modifier.PRIVATE,
+                "java.util.List",
+                "java.util.List",
+                "java.util.Map",
+                "java.util.Map",
+                "s1.y",
+                "boolean",
+                "boolean"));
+        specs.put(DirectCaller.MEMORY_TERMINAL_CALLER, new ResolvedSpec(
+                COLOROS17_MEMORY_OWNER,
+                "T0",
+                Modifier.PRIVATE,
+                "void",
+                "java.util.List",
+                "s1.y",
+                "java.util.Map"));
+        return specs;
+    }
+
     public static final class CapabilityMatrix {
+        private final AbiProfile profile;
         private final Map<Capability, Entry> capabilities;
         private final Map<DirectCaller, Entry> callers;
 
         private CapabilityMatrix(
+                AbiProfile profile,
                 EnumMap<Capability, Entry> capabilities,
                 EnumMap<DirectCaller, Entry> callers) {
+            this.profile = Objects.requireNonNull(profile, "profile");
             this.capabilities = Collections.unmodifiableMap(new EnumMap<>(capabilities));
             this.callers = Collections.unmodifiableMap(new EnumMap<>(callers));
+        }
+
+        public AbiProfile profile() { return profile; }
+
+        public boolean matches(Capability capability, Method method) {
+            return AthenaTerminalRuntime.matches(profile, capability, method);
+        }
+
+        public boolean matches(DirectCaller caller, Method method) {
+            return AthenaTerminalRuntime.matches(profile, caller, method);
         }
 
         public Status status(Capability capability) {
@@ -335,8 +674,42 @@ public final class AthenaTerminalRuntime {
             return true;
         }
 
+        private int availableCount() {
+            int count = 0;
+            for (Capability capability : Capability.values()) {
+                if (status(capability) == Status.AVAILABLE) count++;
+            }
+            for (DirectCaller caller : DirectCaller.values()) {
+                if (callerStatus(caller) == Status.AVAILABLE) count++;
+            }
+            return count;
+        }
+
+        private int foundClassCount() {
+            int count = 0;
+            for (Capability capability : Capability.values()) {
+                if (status(capability) != Status.MISSING_CLASS) count++;
+            }
+            for (DirectCaller caller : DirectCaller.values()) {
+                if (callerStatus(caller) != Status.MISSING_CLASS) count++;
+            }
+            return count;
+        }
+
+        private int lookupFailedCount() {
+            int count = 0;
+            for (Capability capability : Capability.values()) {
+                if (status(capability) == Status.LOOKUP_FAILED) count++;
+            }
+            for (DirectCaller caller : DirectCaller.values()) {
+                if (callerStatus(caller) == Status.LOOKUP_FAILED) count++;
+            }
+            return count;
+        }
+
         public String summary() {
             StringBuilder out = new StringBuilder();
+            out.append("profile=").append(profile.id());
             for (Capability capability : Capability.values()) {
                 appendSummary(out, "terminal_" + capability.name(), status(capability));
             }
@@ -360,6 +733,33 @@ public final class AthenaTerminalRuntime {
         String returnType();
         String[] parameterTypes();
         int modifiers();
+    }
+
+    private static final class ResolvedSpec implements MethodSpec {
+        private final String owner;
+        private final String methodName;
+        private final int modifiers;
+        private final String returnType;
+        private final String[] parameterTypes;
+
+        private ResolvedSpec(
+                String owner,
+                String methodName,
+                int modifiers,
+                String returnType,
+                String... parameterTypes) {
+            this.owner = Objects.requireNonNull(owner, "owner");
+            this.methodName = Objects.requireNonNull(methodName, "methodName");
+            this.modifiers = modifiers;
+            this.returnType = Objects.requireNonNull(returnType, "returnType");
+            this.parameterTypes = parameterTypes.clone();
+        }
+
+        @Override public String owner() { return owner; }
+        @Override public String methodName() { return methodName; }
+        @Override public String returnType() { return returnType; }
+        @Override public String[] parameterTypes() { return parameterTypes.clone(); }
+        @Override public int modifiers() { return modifiers; }
     }
 
     private static final class Entry {
