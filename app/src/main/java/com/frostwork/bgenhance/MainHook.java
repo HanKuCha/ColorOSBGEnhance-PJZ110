@@ -1,6 +1,7 @@
 package com.frostwork.bgenhance;
 
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
 import androidx.annotation.NonNull;
 import com.frostwork.bgenhance.hooks.AlarmWakeHook;
 import com.frostwork.bgenhance.hooks.DiagnosticsBridgeStartupHook;
@@ -16,6 +17,7 @@ import com.frostwork.bgenhance.hooks.NirvanaHook;
 import com.frostwork.bgenhance.hooks.OguardForceStopHook;
 import com.frostwork.bgenhance.hooks.OguardKillHook;
 import com.frostwork.bgenhance.hooks.OsenseProcessKillHook;
+import com.frostwork.bgenhance.hooks.athena.AthenaSourceContext;
 import com.frostwork.bgenhance.hooks.athena.AthenaTerminalGate;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
@@ -36,11 +38,17 @@ public final class MainHook extends XposedModule {
     private static final String SYSTEM_PROCESS = "system_server";
     private static final String ATHENA_PACKAGE = "com.oplus.athena";
     static final String STATE_TARGET_CLASS_LOADER = "target_class_loader";
+    static final String STATE_ATHENA_SOURCE_DIR = "athena_source_dir";
+    static final String STATE_ATHENA_SPLIT_DIRS = "athena_split_dirs";
+    static final String STATE_ATHENA_DATA_DIR = "athena_data_dir";
+    static final String STATE_ATHENA_PROFILE_JSON = "athena_profile_json";
     private static final long HOT_RELOAD_SHUTDOWN_TIMEOUT_MS = 1_500L;
 
     private volatile String processName = "";
     private volatile boolean systemServer;
     private volatile ClassLoader targetClassLoader;
+    private volatile AthenaSourceContext athenaSourceContext;
+    private volatile AthenaTerminalGate athenaGate;
     private volatile boolean targetBootstrapped;
     private final AtomicBoolean retiring = new AtomicBoolean();
 
@@ -72,6 +80,8 @@ public final class MainHook extends XposedModule {
                 || !ATHENA_PACKAGE.equals(param.getPackageName())) return;
         ClassLoader loader = param.getClassLoader();
         targetClassLoader = loader;
+        athenaSourceContext = AthenaSourceContext.fromApplicationInfo(
+                param.getApplicationInfo(), null);
         targetBootstrapped = true;
         installTargetHooks(false, param.getPackageName(), processName, loader, false);
     }
@@ -137,6 +147,12 @@ public final class MainHook extends XposedModule {
         }
 
         targetClassLoader = loader;
+        if (!systemServer && ATHENA_PACKAGE.equals(processName)) {
+            athenaSourceContext = resolveHotReloadAthenaSourceContext(
+                    param.getSavedInstanceState(), processName);
+        } else {
+            athenaSourceContext = null;
+        }
         targetBootstrapped = true;
 
         HookUtils.HotReloadSession session = HookUtils.beginHotReload(oldHandles);
@@ -182,7 +198,15 @@ public final class MainHook extends XposedModule {
             boolean rethrowOnFailure) {
         HookConfig.setProcess(packageName, reportedProcessName);
         try {
-            List<FeatureHook> hooks = isSystemServer ? systemServerHooks() : athenaHooks();
+            List<FeatureHook> hooks;
+            if (isSystemServer) {
+                athenaGate = null;
+                hooks = systemServerHooks();
+            } else {
+                AthenaTerminalGate gate = new AthenaTerminalGate(athenaSourceContext);
+                athenaGate = gate;
+                hooks = gate.targetHooks();
+            }
             ModuleLog.i(isSystemServer
                     ? "installing system_server hooks"
                     : "installing Athena hooks process=" + reportedProcessName);
@@ -203,8 +227,10 @@ public final class MainHook extends XposedModule {
 
     private boolean saveHotReloadState(
             XposedModuleInterface.HotReloadingParam param, ClassLoader loader) {
-        HashMap<String, Object> state = new HashMap<>(2);
+        HashMap<String, Object> athenaMetadata = buildAthenaSavedMetadata();
+        HashMap<String, Object> state = new HashMap<>(athenaMetadata.size() + 2);
         state.put(STATE_TARGET_CLASS_LOADER, loader);
+        state.putAll(athenaMetadata);
         try {
             param.setSavedInstanceState(state);
             return true;
@@ -213,13 +239,41 @@ public final class MainHook extends XposedModule {
                 ModuleLog.w("savedInstanceState rejected target ClassLoader; "
                         + "falling back to hook handle recovery: " + rejected);
                 try {
-                    param.setSavedInstanceState(null);
-                } catch (Throwable ignored) {}
+                    param.setSavedInstanceState(
+                            athenaMetadata.isEmpty() ? null : athenaMetadata);
+                } catch (Throwable ignored) {
+                    try {
+                        param.setSavedInstanceState(null);
+                    } catch (Throwable ignoredFallback) {}
+                }
                 return true;
             }
             ModuleLog.w("hot reload rejected: cannot transfer target ClassLoader: " + rejected);
             return false;
         }
+    }
+
+    private HashMap<String, Object> buildAthenaSavedMetadata() {
+        HashMap<String, Object> out = new HashMap<>(4);
+        if (systemServer || !ATHENA_PACKAGE.equals(processName)) return out;
+        AthenaSourceContext source = athenaSourceContext;
+        if (source != null) {
+            String sourceDir = source.sourceDirOrNull();
+            if (sourceDir != null) out.put(STATE_ATHENA_SOURCE_DIR, sourceDir);
+            String[] splits = source.splitSourceDirsOrNull();
+            if (splits != null) out.put(STATE_ATHENA_SPLIT_DIRS, splits);
+            String dataDir = source.cacheDataDirOrNull();
+            if (dataDir != null) out.put(STATE_ATHENA_DATA_DIR, dataDir);
+        }
+        AthenaTerminalGate gate = athenaGate;
+        String profileJson = gate == null ? null : gate.resolvedProfileJson();
+        if (profileJson == null && source != null) {
+            profileJson = source.savedProfileJson();
+        }
+        if (profileJson != null && !profileJson.isEmpty()) {
+            out.put(STATE_ATHENA_PROFILE_JSON, profileJson);
+        }
+        return out;
     }
 
     private void detachIfSupported() {
@@ -281,6 +335,31 @@ public final class MainHook extends XposedModule {
         return fallback;
     }
 
+    static AthenaSourceContext resolveHotReloadAthenaSourceContext(
+            Object savedState, String expectedPackage) {
+        String sourceDir = null;
+        String[] splitDirs = null;
+        String dataDir = null;
+        String profileJson = null;
+        if (savedState instanceof Map<?, ?>) {
+            Map<?, ?> map = (Map<?, ?>) savedState;
+            Object rawSource = map.get(STATE_ATHENA_SOURCE_DIR);
+            if (rawSource instanceof String) sourceDir = (String) rawSource;
+            Object rawSplits = map.get(STATE_ATHENA_SPLIT_DIRS);
+            if (rawSplits instanceof String[]) splitDirs = ((String[]) rawSplits).clone();
+            Object rawData = map.get(STATE_ATHENA_DATA_DIR);
+            if (rawData instanceof String) dataDir = (String) rawData;
+            Object rawJson = map.get(STATE_ATHENA_PROFILE_JSON);
+            if (rawJson instanceof String) profileJson = (String) rawJson;
+        }
+        AthenaSourceContext fromState = AthenaSourceContext.fromPaths(
+                sourceDir, splitDirs, dataDir, profileJson);
+        if (fromState != null) return fromState;
+
+        ApplicationInfo appInfo = resolveCurrentApplicationInfo(expectedPackage);
+        return AthenaSourceContext.fromApplicationInfo(appInfo, profileJson);
+    }
+
     private static ClassLoader resolveCurrentApplicationClassLoader(String expectedPackage) {
         try {
             Class<?> activityThread = Class.forName("android.app.ActivityThread");
@@ -291,6 +370,22 @@ public final class MainHook extends XposedModule {
                 Context context = (Context) app;
                 if (expectedPackage.equals(context.getPackageName())) {
                     return context.getClassLoader();
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static ApplicationInfo resolveCurrentApplicationInfo(String expectedPackage) {
+        try {
+            Class<?> activityThread = Class.forName("android.app.ActivityThread");
+            Method currentApplication = activityThread.getDeclaredMethod("currentApplication");
+            currentApplication.setAccessible(true);
+            Object app = currentApplication.invoke(null);
+            if (app instanceof Context) {
+                Context context = (Context) app;
+                if (expectedPackage.equals(context.getPackageName())) {
+                    return context.getApplicationInfo();
                 }
             }
         } catch (Throwable ignored) {}

@@ -13,8 +13,10 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import com.frostwork.bgenhance.hooks.athena.DynamicAthenaSupportTest;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModuleInterface;
+import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.InputStream;
 import java.lang.reflect.Constructor;
@@ -22,6 +24,7 @@ import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -34,7 +37,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
@@ -43,6 +48,9 @@ import org.robolectric.annotation.Config;
 @Config(sdk = 34, manifest = Config.NONE, application = android.app.Application.class)
 public final class MainHookHotReloadTest {
     private static final String ATHENA_PACKAGE = "com.oplus.athena";
+
+    @Rule
+    public final TemporaryFolder tempFolder = new TemporaryFolder();
 
     @Before
     public void setUp() {
@@ -228,6 +236,65 @@ public final class MainHookHotReloadTest {
     }
 
     @Test
+    public void athenaDynamicProfileTransfersClassLoaderNeutralCacheAcrossHotReload()
+            throws Exception {
+        ClassLoader novelLoader = DynamicAthenaSupportTest.createNovelAthenaLoader(
+                getClass().getClassLoader(), true);
+        File pkgDir = tempFolder.newFolder("athena-dynamic");
+        File apk = DynamicAthenaSupportTest.writeNovelStrippedVdexPackage(pkgDir, true);
+        File vdex = new File(new File(pkgDir, "oat/arm64"), "Athena.vdex");
+
+        ApplicationInfo appInfo = new ApplicationInfo();
+        appInfo.sourceDir = apk.getAbsolutePath();
+        appInfo.dataDir = tempFolder.newFolder("athena-data").getAbsolutePath();
+
+        RecordingFramework gen1Framework = new RecordingFramework();
+        MainHook gen1 = attach(new MainHook(), gen1Framework);
+        gen1.onModuleLoaded(moduleLoadedParam(false, ATHENA_PACKAGE));
+        gen1.onPackageReady(packageReadyParam(ATHENA_PACKAGE, novelLoader, appInfo));
+
+        List<FakeHandle> gen1Handles = snapshotFakeHandles();
+        assertEquals(8, gen1Handles.size());
+        assertEquals(
+                "INSTALLED:profile=dynamic_dex,terminals=6,deopt=12,shared=2",
+                FeatureRegistry.installationStatus(HookTargetIds.ATHENA_PERIODIC).orElse(""));
+
+        FakeHotReloadingParam gen1Reloading = new FakeHotReloadingParam(false);
+        assertTrue(gen1.onHotReloading(gen1Reloading));
+        Object savedState = gen1Reloading.savedState.get();
+        assertTrue(savedState instanceof Map);
+        Map<?, ?> savedMap = (Map<?, ?>) savedState;
+        assertSame(Object.class.getClassLoader(), savedMap.getClass().getClassLoader());
+        assertEquals(apk.getAbsolutePath(), savedMap.get(MainHook.STATE_ATHENA_SOURCE_DIR));
+        assertTrue(savedMap.get(MainHook.STATE_ATHENA_PROFILE_JSON) instanceof String);
+
+        // Overwrite VDEX payload with zeros (same length + mtime) and clear disk cache to prove
+        // Gen 2 hot reload serves purely from classloader-neutral savedInstanceState cache.
+        long vdexMtime = vdex.lastModified();
+        long vdexLen = vdex.length();
+        Files.write(vdex.toPath(), new byte[(int) vdexLen]);
+        assertTrue(vdex.setLastModified(vdexMtime));
+        File diskCache = new File(appInfo.dataDir, "code_cache/bgenhance_athena_profile_v1.json");
+        assertTrue(diskCache.isFile());
+        assertTrue(diskCache.delete());
+
+        resetProcessSingletonsWithoutUnhooking();
+        RecordingFramework gen2Framework = new RecordingFramework();
+        MainHook gen2 = attach(new MainHook(), gen2Framework);
+        gen2.onHotReloaded(hotReloadedParam(
+                false, ATHENA_PACKAGE, savedState, new ArrayList<>(gen1Handles)));
+
+        assertEquals(0, gen2Framework.hookCalls.get());
+        for (FakeHandle handle : gen1Handles) {
+            assertEquals(1, handle.replaceCount.get());
+            assertEquals(0, handle.unhookCount.get());
+        }
+        assertEquals(
+                "INSTALLED:profile=dynamic_cache,terminals=6,deopt=12,shared=2",
+                FeatureRegistry.installationStatus(HookTargetIds.ATHENA_PERIODIC).orElse(""));
+    }
+
+    @Test
     public void hotReloadedWithoutResolvableClassLoaderUnhooksOldHandlesAndThrows() {
         FakeHandle stale = new FakeHandle(null, "old_hook");
         RecordingFramework framework = new RecordingFramework();
@@ -324,13 +391,18 @@ public final class MainHookHotReloadTest {
 
     private static XposedModuleInterface.PackageReadyParam packageReadyParam(
             String packageName, ClassLoader loader) {
+        return packageReadyParam(packageName, loader, new ApplicationInfo());
+    }
+
+    private static XposedModuleInterface.PackageReadyParam packageReadyParam(
+            String packageName, ClassLoader loader, ApplicationInfo appInfo) {
         return new XposedModuleInterface.PackageReadyParam() {
             @Override public ClassLoader getClassLoader() { return loader; }
             @Override public AppComponentFactory getAppComponentFactory() {
                 return new AppComponentFactory();
             }
             @Override public String getPackageName() { return packageName; }
-            @Override public ApplicationInfo getApplicationInfo() { return new ApplicationInfo(); }
+            @Override public ApplicationInfo getApplicationInfo() { return appInfo; }
             @Override public boolean isFirstPackage() { return true; }
             @Override public ClassLoader getDefaultClassLoader() { return loader; }
         };

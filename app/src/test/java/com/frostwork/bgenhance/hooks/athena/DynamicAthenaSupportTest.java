@@ -246,7 +246,31 @@ public final class DynamicAthenaSupportTest {
         assertNull(gate.resolvedProfileJson());
     }
 
+    public static ClassLoader createNovelAthenaLoader(
+            ClassLoader parent, boolean includeExtraAndShared) {
+        return compileNovelAthenaLoader(parent, includeExtraAndShared);
+    }
+
+    public static File writeNovelStrippedVdexPackage(
+            File pkgDir, boolean includeExtraAndShared) throws Exception {
+        File strippedApk = SyntheticDexBuilder.writeApk(
+                new File(pkgDir, "Athena.apk"),
+                Map.of("AndroidManifest.xml", new byte[]{1, 2, 3, 4}));
+        byte[] dexBytes = AthenaDexProfileResolverTest.buildNovelAthenaDex(
+                includeExtraAndShared, includeExtraAndShared, false);
+        byte[] vdexBytes = SyntheticDexBuilder.wrapInVdex027(dexBytes);
+        File vdexFile = new File(new File(pkgDir, "oat/arm64"), "Athena.vdex");
+        vdexFile.getParentFile().mkdirs();
+        Files.write(vdexFile.toPath(), vdexBytes);
+        return strippedApk;
+    }
+
     private ClassLoader novelAthenaLoader(boolean includeExtraAndShared) {
+        return compileNovelAthenaLoader(getClass().getClassLoader(), includeExtraAndShared);
+    }
+
+    private static ClassLoader compileNovelAthenaLoader(
+            ClassLoader parent, boolean includeExtraAndShared) {
         Map<String, String> sources = new LinkedHashMap<>();
         sources.put("z9.b0",
                 "package z9;\n"
@@ -347,7 +371,7 @@ public final class DynamicAthenaSupportTest {
                 + "  private void callMem(List a, s6 b, Map c) {}\n"
                 + "}\n");
         return InMemoryFixtureClassLoader.compile(
-                getClass().getClassLoader(),
+                parent,
                 sources,
                 Set.of(
                         "b4.", "e4.", "d3.", "x3.", "a4.", "a3.",
