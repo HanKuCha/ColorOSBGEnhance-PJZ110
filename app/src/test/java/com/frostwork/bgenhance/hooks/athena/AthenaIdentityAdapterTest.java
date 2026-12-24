@@ -47,6 +47,26 @@ public final class AthenaIdentityAdapterTest {
     }
 
     @Test
+    public void scalarSharedExecutorRequiresConsistentPackageAndProcess() {
+        AthenaIdentityAdapter.Prepared adapter = prepared();
+
+        assertIdentity(
+                adapter.resolveScalar(PID, UID, PACKAGE + ":worker", PACKAGE),
+                PACKAGE,
+                UID,
+                PID);
+        assertFailure(
+                adapter.resolveScalar(PID, UID, "example.other", PACKAGE),
+                AthenaIdentityAdapter.Failure.INVALID_PROCESS);
+        assertFailure(
+                adapter.resolveScalar(0, UID, PACKAGE, PACKAGE),
+                AthenaIdentityAdapter.Failure.INVALID_PID);
+        assertFailure(
+                adapter.resolveScalar(PID, UID, "   ", PACKAGE),
+                AthenaIdentityAdapter.Failure.INVALID_PROCESS);
+    }
+
+    @Test
     public void invalidUidPackageUserAndRuntimeTypesFailOpen() {
         AthenaIdentityAdapter.Prepared adapter = prepared();
 

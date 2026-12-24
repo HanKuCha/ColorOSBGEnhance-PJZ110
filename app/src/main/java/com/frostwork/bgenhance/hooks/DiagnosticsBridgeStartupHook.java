@@ -46,7 +46,12 @@ public final class DiagnosticsBridgeStartupHook implements FeatureHook {
     private boolean isTarget(Method method) {
         if (!matchesTarget(method)) return false;
         try {
-            Field field = method.getParameterTypes()[1].getDeclaredField("info");
+            Field field;
+            try {
+                field = method.getParameterTypes()[1].getDeclaredField("info");
+            } catch (NoSuchFieldException missing) {
+                field = method.getParameterTypes()[1].getDeclaredField("mProviderInfo");
+            }
             if (field.getType() != ProviderInfo.class) {
                 accessorPrepared = false;
                 providerInfoField = null;

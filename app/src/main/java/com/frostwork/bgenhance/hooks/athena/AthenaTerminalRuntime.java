@@ -134,6 +134,11 @@ public final class AthenaTerminalRuntime {
                 String methodName,
                 String returnType,
                 String... parameterTypes) {
+            if (Pjz110Athena.enabled()) {
+                Pjz110Athena.mapParameters(owner, methodName, parameterTypes);
+                methodName = Pjz110Athena.method(owner, methodName);
+                owner = Pjz110Athena.type(owner);
+            }
             this.owner = owner;
             this.methodName = methodName;
             this.returnType = returnType;
@@ -272,6 +277,11 @@ public final class AthenaTerminalRuntime {
                 int modifiers,
                 String returnType,
                 String... parameterTypes) {
+            if (Pjz110Athena.enabled()) {
+                Pjz110Athena.mapParameters(owner, methodName, parameterTypes);
+                methodName = Pjz110Athena.method(owner, methodName);
+                owner = Pjz110Athena.type(owner);
+            }
             this.owner = owner;
             this.methodName = methodName;
             this.modifiers = modifiers;

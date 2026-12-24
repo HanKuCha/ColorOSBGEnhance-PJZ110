@@ -49,12 +49,17 @@ public final class HansFastFreezeRuntime {
                 "fastFreezeAppList",
                 ArrayList.class,
                 SparseArray.class));
-        entries.put(Capability.FAST_FREEZE_V2_TERMINAL, resolve(
+        Entry terminal = resolve(
                 Capability.FAST_FREEZE_V2_TERMINAL,
                 cgroup,
                 "FastFreezeEnter",
                 void.class,
-                int.class));
+                int.class);
+        if (terminal.status == Status.MISSING_METHOD) {
+            terminal = resolve(Capability.FAST_FREEZE_V2_TERMINAL, cgroup,
+                    "fastFreezeEnter", void.class, int.class, String.class);
+        }
+        entries.put(Capability.FAST_FREEZE_V2_TERMINAL, terminal);
         return new CapabilityMatrix(entries);
     }
 
@@ -91,9 +96,10 @@ public final class HansFastFreezeRuntime {
                 return CGROUP_CLASS.equals(owner)
                         && Modifier.isPublic(method.getModifiers())
                         && !Modifier.isStatic(method.getModifiers())
-                        && method.getName().equals("FastFreezeEnter")
                         && method.getReturnType() == void.class
-                        && types(parameters, int.class);
+                        && ((method.getName().equals("FastFreezeEnter") && types(parameters, int.class))
+                        || (method.getName().equals("fastFreezeEnter")
+                        && types(parameters, int.class, String.class)));
             case PACKAGE_ACCESS:
             default:
                 return false;

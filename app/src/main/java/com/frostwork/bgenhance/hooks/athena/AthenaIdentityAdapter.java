@@ -95,6 +95,8 @@ public final class AthenaIdentityAdapter {
         WRONG_RUNTIME_TYPE,
         INVALID_PACKAGE,
         INVALID_UID,
+        INVALID_PID,
+        INVALID_PROCESS,
         USER_ID_CONFLICT,
         OBJECT_CONFLICT,
         EMPTY_GROUP,
@@ -188,6 +190,35 @@ public final class AthenaIdentityAdapter {
             } catch (ReflectiveOperationException | RuntimeException error) {
                 return IdentityResolution.failed(Failure.REFLECTION_FAILED);
             }
+        }
+
+        /**
+         * Resolves the scalar identity used by F.07's shared clear executor.
+         * Require the process name to belong to the supplied package so a
+         * mismatched or malformed tuple fails open before any protection rule.
+         */
+        public IdentityResolution resolveScalar(
+                int pid,
+                int uid,
+                String processName,
+                String packageName) {
+            if (pid <= 0) return IdentityResolution.failed(Failure.INVALID_PID);
+            if (uid < 0) return IdentityResolution.failed(Failure.INVALID_UID);
+            if (!isNonBlank(packageName)) {
+                return IdentityResolution.failed(Failure.INVALID_PACKAGE);
+            }
+            if (!isNonBlank(processName)) {
+                return IdentityResolution.failed(Failure.INVALID_PROCESS);
+            }
+            if (!processName.equals(packageName)
+                    && !processName.startsWith(packageName + ":")) {
+                return IdentityResolution.failed(Failure.INVALID_PROCESS);
+            }
+            if (!matchesUser(uid, uid / PER_USER_RANGE)) {
+                return IdentityResolution.failed(Failure.USER_ID_CONFLICT);
+            }
+            return IdentityResolution.resolved(new Identity(
+                    packageName, uid, pid, processName));
         }
 
         public IdentityResolution resolveCandidate(Object value) {
@@ -476,15 +507,16 @@ public final class AthenaIdentityAdapter {
                 throws NoSuchFieldException, NoSuchMethodException, InvalidAccessorException {
             Field action = ownerType.getDeclaredField("d");
             Class<?> actionType = action.getType();
+            boolean pjz = Pjz110Athena.MEMORY.equals(ownerType.getName());
             if (action.getDeclaringClass() != ownerType
                     || action.getModifiers() != (Modifier.PRIVATE | Modifier.FINAL)
-                    || !"b4.v0".equals(actionType.getName())) {
+                    || !(pjz ? Pjz110Athena.CLEAR + "k" : "b4.v0").equals(actionType.getName())) {
                 throw new InvalidAccessorException();
             }
             action.setAccessible(true);
 
-            Method actionCode = actionType.getMethod("D");
-            if (!"b4.l".equals(actionCode.getDeclaringClass().getName())
+            Method actionCode = actionType.getMethod(pjz ? "E" : "D");
+            if (!(pjz ? Pjz110Athena.CLEAR + "c" : "b4.l").equals(actionCode.getDeclaringClass().getName())
                     || actionCode.getModifiers() != Modifier.PUBLIC
                     || actionCode.getReturnType() != int.class
                     || actionCode.getParameterTypes().length != 0) {

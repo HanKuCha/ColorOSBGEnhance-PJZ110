@@ -86,6 +86,10 @@ public final class HansRuntime {
                 "FastFreezeEnter",
                 void.class,
                 int.class);
+        if (fastFreezeV2.status == Status.MISSING_METHOD) {
+            fastFreezeV2 = resolve(Capability.FAST_FREEZE_V2_PATH, cgroupType,
+                    "fastFreezeEnter", void.class, int.class, String.class);
+        }
         if (fastFreezeV2.status == Status.AVAILABLE) {
             fastFreezeV2 = new Entry(Status.DETECTED_UNCOVERED, null);
         }
@@ -154,9 +158,10 @@ public final class HansRuntime {
                         String.class.getName(), String.class.getName());
             case FAST_FREEZE_V2_PATH:
                 return CGROUP_CLASS.equals(owner)
-                        && method.getName().equals("FastFreezeEnter")
                         && method.getReturnType() == void.class
-                        && types(parameters, int.class);
+                        && ((method.getName().equals("FastFreezeEnter") && types(parameters, int.class))
+                        || (method.getName().equals("fastFreezeEnter")
+                        && types(parameters, int.class, String.class)));
             case PACKAGE_ACCESS:
             default:
                 return false;

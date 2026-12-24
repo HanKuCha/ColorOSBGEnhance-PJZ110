@@ -195,8 +195,34 @@ public final class AthenaTerminalGate {
                 return "FAILED_FAIL_OPEN:DEOPTIMIZATION=" + caller.name();
             }
         }
+
+        int pjzMemorySharedHooks = 0;
+        if (Pjz110Athena.enabled()) {
+            Method shared = Pjz110Athena.memoryGuardSharedMethod(loader);
+            Method entry = Pjz110Athena.memoryGuardEntryMethod(loader);
+            if (shared == null || entry == null) {
+                return "FAILED_FAIL_OPEN:PJZ110_MEMORY_SHARED";
+            }
+            int count = hookInstaller.hookMatching(
+                    Pjz110Athena.MEMORY_SHARED,
+                    loader,
+                    shared::equals,
+                    chain -> interceptMemoryShared(chain, candidate));
+            int entryCount = hookInstaller.hookMatching(
+                    Pjz110Athena.MEMORY_SHARED,
+                    loader,
+                    entry::equals,
+                    chain -> interceptMemoryEntry(chain, candidate));
+            if (count != 1 || entryCount != 1) {
+                return "FAILED_FAIL_OPEN:PJZ110_MEMORY_SHARED_PARTIAL,count=" + count;
+            }
+            pjzMemorySharedHooks = 2;
+        }
+
         candidate.active = true;
-        return "INSTALLED:terminals=6,deopt=11";
+        return pjzMemorySharedHooks == 0
+                ? "INSTALLED:terminals=6,deopt=11"
+                : "INSTALLED:terminals=6,deopt=11,pjz_memory_shared=1";
     }
 
     Object interceptPeriodicSingle(XposedInterface.Chain chain) throws Throwable {
@@ -289,6 +315,88 @@ public final class AthenaTerminalGate {
 
     Object interceptMemoryGroup(XposedInterface.Chain chain) throws Throwable {
         return interceptMemoryGroup(chain, activation);
+    }
+
+    Object interceptMemoryShared(XposedInterface.Chain chain) throws Throwable {
+        return interceptMemoryShared(chain, activation);
+    }
+
+    Object interceptMemoryEntry(XposedInterface.Chain chain) throws Throwable {
+        return interceptMemoryEntry(chain, activation);
+    }
+
+    private Object interceptMemoryEntry(
+            XposedInterface.Chain chain, Activation current) throws Throwable {
+        if (!isActive(current)) return chain.proceed();
+        int code;
+        try {
+            code = HookUtils.intArg(chain, 4, -1);
+        } catch (Throwable error) {
+            return chain.proceed();
+        }
+        ActionProfile profile = profileForActionCode(code);
+        if (profile == null || profile.path() != KillContext.Path.MEMORY_GUARD) {
+            return chain.proceed();
+        }
+        try {
+            Object process = HookUtils.objectArg(chain, 2);
+            Object pkg = HookUtils.objectArg(chain, 6);
+            if (!(process instanceof String) || !(pkg instanceof String)) {
+                recordFailOpen(event(profile, null));
+                return chain.proceed();
+            }
+            IdentityResolution identity = current.adapter.resolveScalar(
+                    HookUtils.intArg(chain, 0, -1),
+                    HookUtils.intArg(chain, 1, -1),
+                    (String) process,
+                    (String) pkg);
+            return shouldBlock(identity, profile) ? null : chain.proceed();
+        } catch (Throwable error) {
+            recordFailOpen(event(profile, null));
+            return chain.proceed();
+        }
+    }
+
+    /**
+     * F.07's shared executor is called after MemoryReleaser for some paths.
+     * Handle only the Memory Guard codes here so other clear categories keep
+     * their existing terminals and are never intercepted twice.
+     */
+    private Object interceptMemoryShared(
+            XposedInterface.Chain chain, Activation current) throws Throwable {
+        if (!isActive(current)) return chain.proceed();
+
+        int code;
+        try {
+            code = HookUtils.intArg(chain, 6, -1);
+        } catch (Throwable error) {
+            return chain.proceed();
+        }
+        ActionProfile profile = profileForActionCode(code);
+        if (profile == null
+                || profile.path() != KillContext.Path.MEMORY_GUARD) {
+            return chain.proceed();
+        }
+
+        IdentityResolution identity;
+        try {
+            Object processValue = HookUtils.objectArg(chain, 2);
+            Object packageValue = HookUtils.objectArg(chain, 9);
+            if (!(processValue instanceof String)
+                    || !(packageValue instanceof String)) {
+                recordFailOpen(event(profile, null));
+                return chain.proceed();
+            }
+            identity = current.adapter.resolveScalar(
+                    HookUtils.intArg(chain, 0, -1),
+                    HookUtils.intArg(chain, 1, -1),
+                    (String) processValue,
+                    (String) packageValue);
+        } catch (Throwable error) {
+            recordFailOpen(event(profile, null));
+            return chain.proceed();
+        }
+        return shouldBlock(identity, profile) ? null : chain.proceed();
     }
 
     private Object interceptMemoryGroup(

@@ -10,8 +10,8 @@ android {
         applicationId = "com.frostwork.bgenhance"
         minSdk = 29
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.2.0"
+        versionCode = 11
+        versionName = "1.2.0-pjz110.2"
     }
 
     buildTypes {

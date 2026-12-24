@@ -261,6 +261,69 @@ public final class AthenaTerminalGateTest {
     }
 
     @Test
+    public void pjz110SharedExecutorBlocks4008BeforeProcessKill() throws Throwable {
+        RecordingDiagnostics diagnostics = new RecordingDiagnostics();
+        AthenaTerminalGate gate = activeGate(
+                resolverFor(
+                        snapshot(true, false, policies(KillPolicy.all()), Map.of()),
+                        Map.of(PROTECTED, UID),
+                        false),
+                diagnostics);
+
+        FakeChain protectedKill = returning(
+                ORIGINAL,
+                null,
+                PID,
+                UID,
+                PROTECTED + ":worker",
+                100,
+                100,
+                4008,
+                4008,
+                "detail",
+                "description",
+                PROTECTED);
+        assertNull(gate.interceptMemoryShared(protectedKill));
+        assertEquals(0, protectedKill.proceedCalls());
+        assertEquals(1, diagnostics.decisions.size());
+        assertEquals(4008, diagnostics.decisions.get(0).event.code);
+        assertEquals(PROTECTED, diagnostics.decisions.get(0).event.packageName);
+
+        FakeChain otherCategory = returning(
+                ORIGINAL,
+                null,
+                PID,
+                UID,
+                PROTECTED,
+                100,
+                100,
+                2002,
+                2002,
+                "detail",
+                "description",
+                PROTECTED);
+        assertSame(ORIGINAL, gate.interceptMemoryShared(otherCategory));
+        assertEquals(1, otherCategory.proceedCalls());
+
+        FakeChain mismatchedIdentity = returning(
+                ORIGINAL,
+                null,
+                PID,
+                UID,
+                "example.other:worker",
+                100,
+                100,
+                4008,
+                4008,
+                "detail",
+                "description",
+                PROTECTED);
+        assertSame(ORIGINAL, gate.interceptMemoryShared(mismatchedIdentity));
+        assertEquals(1, mismatchedIdentity.proceedCalls());
+        assertEquals(1, diagnostics.failures.size());
+    }
+
+    @Test
     public void tournamentUsesCallerCodeAndStopTypeWithoutReasonCoupling() throws Throwable {
         AtomicInteger decisions = new AtomicInteger();
         AthenaTerminalGate gate = activeGate(
