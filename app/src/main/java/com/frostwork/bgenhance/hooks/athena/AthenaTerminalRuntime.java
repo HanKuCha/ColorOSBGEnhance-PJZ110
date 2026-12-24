@@ -350,6 +350,15 @@ public final class AthenaTerminalRuntime {
                 "D",
                 legacyCapabilities(),
                 legacyCallers()),
+        LEGACY_X3_A4(
+                "legacy_x3_a4",
+                "a4.t",
+                "d",
+                "x3.w0",
+                "x3.m",
+                "D",
+                legacyX3A4Capabilities(),
+                legacyX3A4Callers()),
         COLOROS17_CLEAR(
                 "coloros17_clear",
                 COLOROS17_MEMORY_OWNER,
@@ -438,6 +447,180 @@ public final class AthenaTerminalRuntime {
                     caller.returnType(),
                     caller.parameterTypes()));
         }
+        return specs;
+    }
+
+    private static EnumMap<Capability, MethodSpec> legacyX3A4Capabilities() {
+        EnumMap<Capability, MethodSpec> specs = new EnumMap<>(Capability.class);
+        specs.put(Capability.PERIODIC_SINGLE, new ResolvedSpec(
+                "x3.f1",
+                "h",
+                Modifier.PRIVATE,
+                "void",
+                "java.lang.String",
+                "int",
+                "com.oplus.app.athena.ProcDetailInfo",
+                "com.oplus.app.athena.ClearRecord"));
+        specs.put(Capability.PERIODIC_LIST, new ResolvedSpec(
+                "x3.f1",
+                "l",
+                Modifier.PRIVATE,
+                "void",
+                "java.util.List",
+                "com.oplus.app.athena.ClearRecord",
+                "com.oplus.app.athena.KeepRecord",
+                "int"));
+        specs.put(Capability.TOURNAMENT_SINGLE, new ResolvedSpec(
+                "x3.y",
+                "C0",
+                Modifier.PRIVATE,
+                "void",
+                "com.oplus.app.athena.ProcDetailInfo",
+                "com.oplus.app.athena.ClearRecord",
+                "com.oplus.app.athena.KeepRecord",
+                "int",
+                "int",
+                "java.lang.String"));
+        specs.put(Capability.MEMORY_SINGLE, new ResolvedSpec(
+                "a4.t",
+                "T0",
+                Modifier.PRIVATE,
+                "void",
+                "a4.a0",
+                "a4.y"));
+        specs.put(Capability.MEMORY_GROUP, new ResolvedSpec(
+                "a4.t",
+                "S0",
+                Modifier.PRIVATE,
+                "void",
+                "a4.z",
+                "a4.y",
+                "a3.a"));
+        specs.put(Capability.MEMORY_PRERELEASE, new ResolvedSpec(
+                "a4.t",
+                "m1",
+                Modifier.PRIVATE,
+                "java.util.List",
+                "java.util.List",
+                "java.util.Map",
+                "a4.y",
+                "java.util.Map"));
+        return specs;
+    }
+
+    private static EnumMap<DirectCaller, MethodSpec> legacyX3A4Callers() {
+        EnumMap<DirectCaller, MethodSpec> specs = new EnumMap<>(DirectCaller.class);
+        specs.put(DirectCaller.PERIODIC_SINGLE_CALLER, new ResolvedSpec(
+                "x3.f1",
+                "j",
+                Modifier.PRIVATE,
+                "void",
+                "java.util.List",
+                "java.util.Map",
+                "com.oplus.app.athena.ClearRecord",
+                "com.oplus.app.athena.KeepRecord",
+                "int"));
+        specs.put(DirectCaller.PERIODIC_LIST_CALLER, new ResolvedSpec(
+                "x3.f1",
+                "k",
+                Modifier.PUBLIC,
+                "void"));
+        specs.put(DirectCaller.TOURNAMENT_D0_CALLER, new ResolvedSpec(
+                "x3.y",
+                "D0",
+                Modifier.PRIVATE,
+                "void",
+                "com.oplus.app.athena.ClearRecord",
+                "int",
+                "int",
+                "java.lang.String",
+                "int",
+                "java.lang.String"));
+        specs.put(DirectCaller.TOURNAMENT_E0_CALLER, new ResolvedSpec(
+                "x3.y",
+                "E0",
+                Modifier.PRIVATE,
+                "void",
+                "com.oplus.app.athena.ClearRecord",
+                "int",
+                "int",
+                "java.lang.String",
+                "int",
+                "java.lang.String"));
+        specs.put(DirectCaller.TOURNAMENT_F0_CALLER, new ResolvedSpec(
+                "x3.y",
+                "F0",
+                Modifier.PRIVATE,
+                "void",
+                "com.oplus.app.athena.ClearRecord",
+                "java.util.ArrayList",
+                "java.lang.String",
+                "int",
+                "java.lang.String",
+                "int"));
+        specs.put(DirectCaller.TOURNAMENT_P0_CALLER, new ResolvedSpec(
+                "x3.y",
+                "P0",
+                Modifier.PRIVATE,
+                "void",
+                "java.util.ArrayList",
+                "int",
+                "java.lang.String"));
+        specs.put(DirectCaller.TOURNAMENT_R0_CALLER, new ResolvedSpec(
+                "x3.y",
+                "R0",
+                Modifier.PRIVATE,
+                "void",
+                "com.oplus.app.athena.ClearRecord",
+                "com.oplus.app.athena.KeepRecord",
+                "int",
+                "int",
+                "java.lang.String",
+                "boolean",
+                "int",
+                "java.lang.String"));
+        specs.put(DirectCaller.TOURNAMENT_S0_CALLER, new ResolvedSpec(
+                "x3.y",
+                "S0",
+                Modifier.PRIVATE,
+                "void",
+                "com.oplus.app.athena.ClearRecord",
+                "com.oplus.app.athena.KeepRecord",
+                "java.util.ArrayList",
+                "boolean",
+                "int",
+                "java.lang.String"));
+        specs.put(DirectCaller.TOURNAMENT_Z0_CALLER, new ResolvedSpec(
+                "x3.y",
+                "z0",
+                Modifier.PRIVATE,
+                "void",
+                "com.oplus.app.athena.ClearRecord",
+                "com.oplus.app.athena.KeepRecord",
+                "int",
+                "int",
+                "java.lang.String",
+                "int",
+                "java.lang.String"));
+        specs.put(DirectCaller.MEMORY_PRERELEASE_CALLER, new ResolvedSpec(
+                "a4.t",
+                "I",
+                Modifier.PRIVATE,
+                "java.util.List",
+                "java.util.List",
+                "java.util.Map",
+                "java.util.Map",
+                "a4.y",
+                "boolean",
+                "boolean"));
+        specs.put(DirectCaller.MEMORY_TERMINAL_CALLER, new ResolvedSpec(
+                "a4.t",
+                "U0",
+                Modifier.PRIVATE,
+                "void",
+                "java.util.List",
+                "a4.y",
+                "java.util.Map"));
         return specs;
     }
 
