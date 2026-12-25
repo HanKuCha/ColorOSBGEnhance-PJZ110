@@ -23,6 +23,10 @@ public final class DiagnosticsBridgeStartupHookTest {
             "com.frostwork.bgenhance.ModuleBridgeProvider";
     private static final String PROVIDER_AUTHORITY =
             "com.frostwork.bgenhance.bridge";
+    private static final String XPOSED_PROVIDER_CLASS =
+            "io.github.libxposed.service.XposedProvider";
+    private static final String XPOSED_PROVIDER_AUTHORITY =
+            "com.frostwork.bgenhance.XposedService";
 
     @Test
     public void acceptsOnlyExactFiveParameterBooleanAbi() throws Exception {
@@ -57,6 +61,8 @@ public final class DiagnosticsBridgeStartupHookTest {
                 "other;" + PROVIDER_AUTHORITY));
 
         assertFalse(DiagnosticsBridgeStartupHook.matchesIdentity(
+                Process.ROOT_UID, MODULE_PACKAGE, PROVIDER_CLASS, PROVIDER_AUTHORITY));
+        assertFalse(DiagnosticsBridgeStartupHook.matchesIdentity(
                 10_044, MODULE_PACKAGE, PROVIDER_CLASS, PROVIDER_AUTHORITY));
         assertFalse(DiagnosticsBridgeStartupHook.matchesIdentity(
                 Process.SYSTEM_UID, "com.example.other", PROVIDER_CLASS, PROVIDER_AUTHORITY));
@@ -70,6 +76,36 @@ public final class DiagnosticsBridgeStartupHookTest {
                 Process.SYSTEM_UID, null, PROVIDER_CLASS, PROVIDER_AUTHORITY));
         assertFalse(DiagnosticsBridgeStartupHook.matchesIdentity(
                 Process.SYSTEM_UID, MODULE_PACKAGE, PROVIDER_CLASS, null));
+    }
+
+    @Test
+    public void matchesOnlyExactPrivilegedXposedServiceProviderIdentity() {
+        assertTrue(DiagnosticsBridgeStartupHook.matchesIdentity(
+                Process.SYSTEM_UID, MODULE_PACKAGE,
+                XPOSED_PROVIDER_CLASS, XPOSED_PROVIDER_AUTHORITY));
+        assertTrue(DiagnosticsBridgeStartupHook.matchesIdentity(
+                Process.ROOT_UID, MODULE_PACKAGE,
+                XPOSED_PROVIDER_CLASS, XPOSED_PROVIDER_AUTHORITY));
+        assertTrue(DiagnosticsBridgeStartupHook.matchesIdentity(
+                Process.SYSTEM_UID, MODULE_PACKAGE,
+                XPOSED_PROVIDER_CLASS, "other;" + XPOSED_PROVIDER_AUTHORITY));
+
+        assertFalse(DiagnosticsBridgeStartupHook.matchesIdentity(
+                10_044, MODULE_PACKAGE, XPOSED_PROVIDER_CLASS, XPOSED_PROVIDER_AUTHORITY));
+        assertFalse(DiagnosticsBridgeStartupHook.matchesIdentity(
+                Process.SYSTEM_UID, "com.example.other",
+                XPOSED_PROVIDER_CLASS, XPOSED_PROVIDER_AUTHORITY));
+        assertFalse(DiagnosticsBridgeStartupHook.matchesIdentity(
+                Process.SYSTEM_UID, MODULE_PACKAGE,
+                XPOSED_PROVIDER_CLASS, PROVIDER_AUTHORITY));
+        assertFalse(DiagnosticsBridgeStartupHook.matchesIdentity(
+                Process.SYSTEM_UID, MODULE_PACKAGE,
+                PROVIDER_CLASS, XPOSED_PROVIDER_AUTHORITY));
+        assertFalse(DiagnosticsBridgeStartupHook.matchesIdentity(
+                Process.SYSTEM_UID, MODULE_PACKAGE,
+                XPOSED_PROVIDER_CLASS, XPOSED_PROVIDER_AUTHORITY + ".other"));
+        assertFalse(DiagnosticsBridgeStartupHook.matchesIdentity(
+                Process.SYSTEM_UID, MODULE_PACKAGE, XPOSED_PROVIDER_CLASS, null));
     }
 
     @Test

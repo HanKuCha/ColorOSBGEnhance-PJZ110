@@ -12,7 +12,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 
-/** Allows only the module diagnostics provider to start when requested by system_server. */
+/** Allows the module's diagnostics bridge and Xposed service providers to start for system callers. */
 public final class DiagnosticsBridgeStartupHook implements FeatureHook {
     private static final String CLASS_NAME =
             "com.android.server.am.OplusAppStartupManager";
@@ -22,6 +22,10 @@ public final class DiagnosticsBridgeStartupHook implements FeatureHook {
             "com.android.server.am.ContentProviderRecord";
     private static final String PROVIDER_CLASS =
             "com.frostwork.bgenhance.ModuleBridgeProvider";
+    private static final String XPOSED_PROVIDER_CLASS =
+            "io.github.libxposed.service.XposedProvider";
+    private static final String XPOSED_PROVIDER_AUTHORITY =
+            BridgeContract.MODULE_PACKAGE + ".XposedService";
     private static final String[] PROVIDER_INFO_FIELD_NAMES = {"info", "mProviderInfo"};
 
     private volatile Field providerInfoField;
@@ -134,10 +138,15 @@ public final class DiagnosticsBridgeStartupHook implements FeatureHook {
             String applicationPackage,
             String providerClass,
             String authorities) {
-        return callingUid == Process.SYSTEM_UID
-                && BridgeContract.MODULE_PACKAGE.equals(applicationPackage)
+        if (!BridgeContract.MODULE_PACKAGE.equals(applicationPackage)) return false;
+        if (callingUid == Process.SYSTEM_UID
                 && PROVIDER_CLASS.equals(providerClass)
-                && containsExactAuthority(authorities, BridgeContract.AUTHORITY);
+                && containsExactAuthority(authorities, BridgeContract.AUTHORITY)) {
+            return true;
+        }
+        return (callingUid == Process.SYSTEM_UID || callingUid == Process.ROOT_UID)
+                && XPOSED_PROVIDER_CLASS.equals(providerClass)
+                && containsExactAuthority(authorities, XPOSED_PROVIDER_AUTHORITY);
     }
 
     private static boolean containsExactAuthority(String authorities, String expected) {
