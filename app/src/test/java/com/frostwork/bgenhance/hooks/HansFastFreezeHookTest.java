@@ -104,6 +104,76 @@ public final class HansFastFreezeHookTest {
     }
 
     @Test
+    public void unavailableStatusReportsOnlyFailingCapabilitiesWithinDiagnosticsIdLimit() {
+        String sceneClass = "com.android.server.hans.scene.HansSceneManager";
+        ClassLoader missingCandidatesLoader = InMemoryFixtureClassLoader.compile(
+                HansSceneManager.class.getClassLoader(),
+                Map.of(sceneClass,
+                        "package com.android.server.hans.scene;\n"
+                                + "public class HansSceneManager {\n"
+                                + "    private String enterFastFreezer("
+                                + "int uid, String pkg, int level, String reason) {\n"
+                                + "        return \"\";\n"
+                                + "    }\n"
+                                + "    static Bridge enterFastFreezer() {\n"
+                                + "        return (m, u, p, l, r) -> m.enterFastFreezer(u, p, l, r);\n"
+                                + "    }\n"
+                                + "    interface Bridge {\n"
+                                + "        String call(HansSceneManager m, int u, String p, int l, String r);\n"
+                                + "    }\n"
+                                + "}\n"),
+                Set.of(sceneClass));
+        HansFastFreezeHook hook = new HansFastFreezeHook(
+                target -> null,
+                new RecordingDiagnostics(),
+                new ExactInstaller(),
+                new RecordingDeoptimizer(true, true));
+
+        String missingCandidates = hook.install(missingCandidatesLoader);
+        assertEquals("UNSUPPORTED_candidates=MISSING_METHOD", missingCandidates);
+        assertTrue(missingCandidates.length() <= 128);
+
+        String cgroupClass = "com.android.server.hans.freeze.HansCGroup";
+        ClassLoader missingTerminalLoader = InMemoryFixtureClassLoader.compile(
+                HansSceneManager.class.getClassLoader(),
+                Map.of(cgroupClass,
+                        "package com.android.server.hans.freeze;\n"
+                                + "public class HansCGroup {}\n"),
+                Set.of(cgroupClass));
+        String missingTerminal = hook.install(missingTerminalLoader);
+        assertEquals("UNSUPPORTED_terminal=MISSING_METHOD", missingTerminal);
+        assertTrue(missingTerminal.length() <= 128);
+
+        ClassLoader linkageErrorLoader = new ClassLoader(
+                HansSceneManager.class.getClassLoader()) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve)
+                    throws ClassNotFoundException {
+                if (cgroupClass.equals(name)) {
+                    throw new LinkageError("simulated linkage error");
+                }
+                return super.loadClass(name, resolve);
+            }
+        };
+        String lookupFailed = hook.install(linkageErrorLoader);
+        assertEquals("FAILED_FAIL_OPEN:terminal=LOOKUP_FAILED", lookupFailed);
+        assertTrue(lookupFailed.length() <= 128);
+
+        ClassLoader allMissingLoader = InMemoryFixtureClassLoader.blockingOnly(
+                HansSceneManager.class.getClassLoader(),
+                Set.of(
+                        "com.android.server.hans.OplusHansPackage",
+                        "com.android.server.hans.freeze.HansCGroup",
+                        "com.android.server.hans.scene.HansSceneManager"));
+        String allMissing = hook.install(allMissingLoader);
+        assertEquals(
+                "UNSUPPORTED_pkg=MISSING_CLASS,entry=MISSING_CLASS,bridge=MISSING_CLASS,"
+                        + "candidates=MISSING_CLASS,terminal=MISSING_CLASS",
+                allMissing);
+        assertTrue(allMissing.length() <= 128);
+    }
+
+    @Test
     public void everyRequiredDeoptimizationMustSucceedBeforeHooksAreInstalled() {
         for (boolean[] results : new boolean[][] {
                 {false, true}, {true, false}

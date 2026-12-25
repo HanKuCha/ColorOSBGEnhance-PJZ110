@@ -237,6 +237,9 @@ public final class HansFastFreezeRuntimeTest {
         assertFalse(missingMatrix.allAvailable());
         assertEquals(Status.MISSING_METHOD,
                 missingMatrix.status(Capability.FAST_FREEZE_V2_TERMINAL));
+        assertEquals("terminal=MISSING_METHOD", missingMatrix.unavailableSummary());
+        assertEquals("terminal=INVALID_SIGNATURE", invalidMatrix.unavailableSummary());
+        assertEquals("all=AVAILABLE", fallbackMatrix.unavailableSummary());
     }
 
     private static ClassLoader colorOs17CgroupLoader(String source) {

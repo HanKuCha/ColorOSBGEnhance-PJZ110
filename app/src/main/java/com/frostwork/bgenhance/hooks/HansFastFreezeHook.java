@@ -298,15 +298,15 @@ public final class HansFastFreezeHook implements FeatureHook {
         return HansFastFreezeRuntime.matches(capability, method) ? method : null;
     }
 
-    private static String unavailableStatus(
+    static String unavailableStatus(
             HansFastFreezeRuntime.CapabilityMatrix matrix) {
         for (HansFastFreezeRuntime.Capability capability
                 : HansFastFreezeRuntime.Capability.values()) {
             if (matrix.status(capability) == HansFastFreezeRuntime.Status.LOOKUP_FAILED) {
-                return "FAILED_FAIL_OPEN:" + matrix.summary();
+                return "FAILED_FAIL_OPEN:" + matrix.unavailableSummary();
             }
         }
-        return "UNSUPPORTED_" + matrix.summary();
+        return "UNSUPPORTED_" + matrix.unavailableSummary();
     }
 
     private static int installHook(

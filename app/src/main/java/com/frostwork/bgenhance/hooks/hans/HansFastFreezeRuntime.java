@@ -240,6 +240,36 @@ public final class HansFastFreezeRuntime {
             }
             return value.toString();
         }
+
+        public String unavailableSummary() {
+            StringBuilder value = new StringBuilder();
+            for (Capability capability : Capability.values()) {
+                Status current = status(capability);
+                if (current == Status.AVAILABLE) continue;
+                if (value.length() > 0) value.append(',');
+                value.append(shortName(capability))
+                        .append('=')
+                        .append(current.name());
+            }
+            return value.length() == 0 ? "all=AVAILABLE" : value.toString();
+        }
+
+        private static String shortName(Capability capability) {
+            switch (capability) {
+                case PACKAGE_ACCESS:
+                    return "pkg";
+                case ENTER_FAST_FREEZER:
+                    return "entry";
+                case ENTER_FAST_FREEZER_BRIDGE:
+                    return "bridge";
+                case FILTER_FAST_FREEZER_CANDIDATES:
+                    return "candidates";
+                case FAST_FREEZE_V2_TERMINAL:
+                    return "terminal";
+                default:
+                    return capability.name().toLowerCase(Locale.ROOT);
+            }
+        }
     }
 
     private static final class Entry {
