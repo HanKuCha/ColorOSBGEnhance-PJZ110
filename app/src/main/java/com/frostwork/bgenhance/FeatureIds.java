@@ -8,6 +8,10 @@ public final class FeatureIds {
     private FeatureIds() {}
 
     public static final String ATHENA_PERIODIC = "athena_periodic";
+    public static final String ATHENA_ONEKEY_BG = "athena_onekey_bg";
+    public static final String ATHENA_DEEP_CLEAR = "athena_deep_clear";
+    public static final String ATHENA_AI_BATTERY_CLEAR = "athena_ai_battery_clear";
+    public static final String ATHENA_EXTERNAL_CLEAR = "athena_external_clear";
     public static final String OGUARD_KILL = "oguard_kill";
     public static final String OGUARD_FORCE_STOP = "oguard_force_stop";
     public static final String FAST_CAMERA_START = "fast_clear_camera_start";
@@ -34,7 +38,9 @@ public final class FeatureIds {
     public static final String SUPER_FREEZE = "super_freeze";
 
     private static final List<String> ALL = Collections.unmodifiableList(Arrays.asList(
-            ATHENA_PERIODIC, OGUARD_KILL, OGUARD_FORCE_STOP,
+            ATHENA_PERIODIC, ATHENA_ONEKEY_BG, ATHENA_DEEP_CLEAR,
+            ATHENA_AI_BATTERY_CLEAR, ATHENA_EXTERNAL_CLEAR,
+            OGUARD_KILL, OGUARD_FORCE_STOP,
             FAST_CAMERA_START, FAST_CAMERA_OPERATION, FAST_GAME_START, FAST_AI,
             TOURNAMENT, MEMORY_FORCE, MEMORY_OVER,
             NIRVANA, CAMERA_LOW_FREE, GAME_LOW_FREE, OSENSE_PER_PROCESS,

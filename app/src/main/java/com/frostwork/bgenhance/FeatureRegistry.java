@@ -38,6 +38,13 @@ public final class FeatureRegistry {
             }
             if (status.startsWith("INSTALLED")) {
                 INSTALLED_HOOKS.put(hookTargetId, hook);
+            } else if (status.startsWith("NOT_APPLICABLE")) {
+                if (!HookUtils.rollbackTo(checkpoint)) {
+                    status = "FAILED_PARTIAL_HOOK:ROLLBACK_FAILED:" + status;
+                    if (installError == null) {
+                        installError = new IllegalStateException("Hook rollback failed");
+                    }
+                }
             } else {
                 shutdownQuietly(hook);
                 if (!HookUtils.rollbackTo(checkpoint)) {

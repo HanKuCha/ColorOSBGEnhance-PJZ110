@@ -86,6 +86,22 @@ public final class DiagnosticsHookCatalog {
                 "diagnostics_hook_athena_periodic",
                 "定期后台清理"));
         entries.add(system(
+                HookTargetIds.ATHENA_ONEKEY_BG,
+                "diagnostics_hook_athena_onekey_bg",
+                "息屏与场景后台清理"));
+        entries.add(system(
+                HookTargetIds.ATHENA_DEEP_CLEAR,
+                "diagnostics_hook_athena_deep_clear",
+                "夜间深度后台清理"));
+        entries.add(system(
+                HookTargetIds.ATHENA_AI_BATTERY_CLEAR,
+                "diagnostics_hook_athena_ai_battery_clear",
+                "AI 省电息屏清理"));
+        entries.add(system(
+                HookTargetIds.ATHENA_EXTERNAL_CLEAR,
+                "diagnostics_hook_athena_external_clear",
+                "外部组件指定清理"));
+        entries.add(system(
                 HookTargetIds.OGUARD_KILL,
                 "diagnostics_hook_oguard_kill",
                 "后台进程清理"));

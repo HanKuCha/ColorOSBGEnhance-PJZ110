@@ -28,6 +28,10 @@ public final class ModuleSettings {
     public static final String KEY_ACTIVE_PRESET = "active_preset";
 
     public static final String KEY_PERIODIC = "block_athena_periodic_deep_clear";
+    public static final String KEY_ATHENA_ONEKEY_BG = "block_athena_onekey_bg_clear";
+    public static final String KEY_ATHENA_DEEP_CLEAR = "block_athena_deep_clear";
+    public static final String KEY_ATHENA_AI_BATTERY_CLEAR = "block_athena_ai_battery_clear";
+    public static final String KEY_ATHENA_EXTERNAL_CLEAR = "block_athena_external_clear";
     public static final String KEY_OGUARD_KILL = "block_oguard_kill";
     public static final String KEY_OGUARD_FORCE_STOP = "block_oguard_force_stop";
     public static final String KEY_FAST_CAMERA_START = "block_fast_clear_camera_startup";
@@ -55,6 +59,10 @@ public final class ModuleSettings {
         map.put(KEY_DRY_RUN, false);
         map.put(KEY_VERBOSE_LOG, false);
         map.put(KEY_PERIODIC, true);
+        map.put(KEY_ATHENA_ONEKEY_BG, false);
+        map.put(KEY_ATHENA_DEEP_CLEAR, false);
+        map.put(KEY_ATHENA_AI_BATTERY_CLEAR, false);
+        map.put(KEY_ATHENA_EXTERNAL_CLEAR, false);
         map.put(KEY_OGUARD_KILL, true);
         map.put(KEY_OGUARD_FORCE_STOP, true);
         map.put(KEY_FAST_CAMERA_START, false);

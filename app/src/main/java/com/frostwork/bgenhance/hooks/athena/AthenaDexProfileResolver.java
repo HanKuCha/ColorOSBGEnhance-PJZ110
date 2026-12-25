@@ -12,6 +12,7 @@ import com.frostwork.bgenhance.hooks.athena.AthenaProfileSpec.AccessorSpec;
 import com.frostwork.bgenhance.hooks.athena.AthenaProfileSpec.CallerDescriptor;
 import com.frostwork.bgenhance.hooks.athena.AthenaProfileSpec.MethodDescriptor;
 import com.frostwork.bgenhance.hooks.athena.AthenaTerminalRuntime.Capability;
+import com.frostwork.bgenhance.hooks.athena.AthenaTerminalRuntime.OptionalCapability;
 import com.frostwork.bgenhance.hooks.athena.AthenaTerminalRuntime.SharedMemoryCapability;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -37,12 +38,14 @@ final class AthenaDexProfileResolver {
     private static final String OBJECT_DESC = "Ljava/lang/Object;";
     private static final String STRING_DESC = "Ljava/lang/String;";
     private static final String LIST_DESC = "Ljava/util/List;";
+    private static final String ARRAY_LIST_DESC = "Ljava/util/ArrayList;";
     private static final String MAP_DESC = "Ljava/util/Map;";
     private static final String PROC_DETAIL_DESC = "Lcom/oplus/app/athena/ProcDetailInfo;";
     private static final String CLEAR_RECORD_DESC = "Lcom/oplus/app/athena/ClearRecord;";
     private static final String KEEP_RECORD_DESC = "Lcom/oplus/app/athena/KeepRecord;";
     private static final int PERIODIC_APP_CODE = 321;
     private static final int PERIODIC_SYSTEM_CODE = 322;
+    private static final int OVERSPEED_CODE = 4013;
     private static final int MAX_SUPERCLASS_DEPTH = 16;
     private static final int MAX_DIRECT_CALLERS = 64;
 
@@ -215,9 +218,29 @@ final class AthenaDexProfileResolver {
         }
         DexMethod actionCodeMethod = actionCodeMatch.value;
 
-        // 9. Optional verified shared memory guard executors on clearBaseClass
+        // 9. Optional verified shared memory guard executors & clear/overspeed channels
         EnumMap<SharedMemoryCapability, MethodDescriptor> sharedCapabilities =
                 resolveOptionalSharedMemory(clearBaseClass);
+        EnumMap<OptionalCapability, MethodDescriptor> optionalCapabilities =
+                new EnumMap<>(OptionalCapability.class);
+        MethodDescriptor clearDispatch = resolveOptionalClearDispatch(
+                clearBaseClass, actionCodeMethod);
+        if (clearDispatch != null) {
+            optionalCapabilities.put(OptionalCapability.CLEAR_ACTION_DISPATCH, clearDispatch);
+        }
+        MethodDescriptor clearFilter = resolveOptionalClearFilter(clearBaseClass);
+        if (clearFilter != null) {
+            optionalCapabilities.put(OptionalCapability.CLEAR_ACTION_FILTER, clearFilter);
+        }
+        OverspeedResolution overspeed = resolveOptionalMemoryOverspeed(
+                memoryOwner, stateTypeDesc);
+        String overspeedListField = "";
+        if (overspeed != null) {
+            optionalCapabilities.put(OptionalCapability.MEMORY_OVERSPEED, overspeed.method);
+            overspeedListField = overspeed.listFieldName;
+        }
+        boolean aiBatteryClearPresent = hasAiBatteryClearSubclass(
+                allClasses, clearBaseClass.descriptor(), classIndex);
 
         EnumMap<Capability, MethodDescriptor> capabilityDescriptors =
                 new EnumMap<>(Capability.class);
@@ -247,6 +270,9 @@ final class AthenaDexProfileResolver {
                 capabilityDescriptors,
                 callers.callers,
                 sharedCapabilities,
+                optionalCapabilities,
+                overspeedListField,
+                aiBatteryClearPresent,
                 accessors);
         return Resolution.resolved(profile);
     }
@@ -807,6 +833,125 @@ final class AthenaDexProfileResolver {
         out.put(SharedMemoryCapability.MEMORY_SHARED_ENTRY,
                 toMethodDescriptor(entryMatch.value));
         return out;
+    }
+
+    private static MethodDescriptor resolveOptionalClearDispatch(
+            DexClass clearBaseClass, DexMethod actionCodeMethod) throws DexFormatException {
+        UniqueMatch<DexMethod> match = new UniqueMatch<>();
+        for (DexMethod method : clearBaseClass.virtualMethods()) {
+            MethodRef ref = method.ref();
+            if (!hasInstanceVisibility(method, 0)
+                    || !"I".equals(ref.returnDescriptor())
+                    || ref.parameterCount() != 8
+                    || !PROC_DETAIL_DESC.equals(ref.parameterDescriptor(0))
+                    || !CLEAR_RECORD_DESC.equals(ref.parameterDescriptor(1))
+                    || !KEEP_RECORD_DESC.equals(ref.parameterDescriptor(2))
+                    || !isCustomObjectDescriptor(ref.parameterDescriptor(3))
+                    || !LIST_DESC.equals(ref.parameterDescriptor(4))
+                    || !"Z".equals(ref.parameterDescriptor(5))
+                    || !STRING_DESC.equals(ref.parameterDescriptor(6))
+                    || !"Z".equals(ref.parameterDescriptor(7))) {
+                continue;
+            }
+            CodeSummary code = method.scanCode();
+            boolean callsActionCode = code.invokes().contains(actionCodeMethod.ref());
+            boolean callsGetStopType = false;
+            for (MethodRef invoke : code.invokes()) {
+                if ("getStopType".equals(invoke.name())) {
+                    callsGetStopType = true;
+                    break;
+                }
+            }
+            if (callsActionCode || callsGetStopType) {
+                match.record(method);
+            }
+        }
+        return match.isUnique() ? toMethodDescriptor(match.value) : null;
+    }
+
+    private static MethodDescriptor resolveOptionalClearFilter(DexClass clearBaseClass)
+            throws DexFormatException {
+        UniqueMatch<DexMethod> match = new UniqueMatch<>();
+        for (DexMethod method : clearBaseClass.virtualMethods()) {
+            MethodRef ref = method.ref();
+            if (!hasInstanceVisibility(method, Modifier.PUBLIC)
+                    || !"I".equals(ref.returnDescriptor())
+                    || ref.parameterCount() != 5
+                    || !isCustomObjectDescriptor(ref.parameterDescriptor(0))
+                    || !isCustomObjectDescriptor(ref.parameterDescriptor(1))
+                    || !KEEP_RECORD_DESC.equals(ref.parameterDescriptor(2))
+                    || !PROC_DETAIL_DESC.equals(ref.parameterDescriptor(3))
+                    || !"Z".equals(ref.parameterDescriptor(4))) {
+                continue;
+            }
+            CodeSummary code = method.scanCode();
+            if (code.containsString("filter or process info is null, skip")) {
+                match.record(method);
+            }
+        }
+        return match.isUnique() ? toMethodDescriptor(match.value) : null;
+    }
+
+    private static OverspeedResolution resolveOptionalMemoryOverspeed(
+            DexClass memoryOwner, String stateTypeDesc) throws DexFormatException {
+        UniqueMatch<OverspeedResolution> match = new UniqueMatch<>();
+        String ownerDesc = memoryOwner.descriptor();
+        for (DexMethod method : memoryOwner.directMethods()) {
+            MethodRef ref = method.ref();
+            if (!hasInstanceVisibility(method, Modifier.PRIVATE)
+                    || !"V".equals(ref.returnDescriptor())
+                    || !ref.hasParameterDescriptors("Z", MAP_DESC, stateTypeDesc)) {
+                continue;
+            }
+            CodeSummary code = method.scanCode();
+            if (!code.containsIntConstant(OVERSPEED_CODE)) continue;
+            boolean hasAnchor = code.containsString(
+                    "updateForbidRestartAppList: killForbidRestartAppList %s");
+            if (!hasAnchor) {
+                for (String literal : code.strings()) {
+                    if (literal.contains("mCanReleasedRestartAppList")
+                            || literal.contains("updateForbidRestartAppList")) {
+                        hasAnchor = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasAnchor) continue;
+            Set<FieldRef> arrayListFields = ownerFieldsOfType(
+                    ownerDesc, code.instanceReads(), ARRAY_LIST_DESC);
+            if (arrayListFields.size() != 1) continue;
+            match.record(new OverspeedResolution(
+                    toMethodDescriptor(method),
+                    arrayListFields.iterator().next().name()));
+        }
+        return match.isUnique() ? match.value : null;
+    }
+
+    private static boolean hasAiBatteryClearSubclass(
+            List<DexClass> allClasses,
+            String clearBaseDesc,
+            Map<String, DexClass> classIndex) throws DexFormatException {
+        for (DexClass cls : allClasses) {
+            if (!isStrictSubclassOf(cls.descriptor(), clearBaseDesc, classIndex)) continue;
+            for (DexMethod method : cls.allMethods()) {
+                CodeSummary code = method.scanCode();
+                if (code.containsString("AiBatteryAdaptiveScroffClear")
+                        || code.containsString("ai_battery_adaptive_clear")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static final class OverspeedResolution {
+        final MethodDescriptor method;
+        final String listFieldName;
+
+        OverspeedResolution(MethodDescriptor method, String listFieldName) {
+            this.method = method;
+            this.listFieldName = listFieldName;
+        }
     }
 
     private static boolean hasInstanceVisibility(DexMethod method, int requiredVisibility) {

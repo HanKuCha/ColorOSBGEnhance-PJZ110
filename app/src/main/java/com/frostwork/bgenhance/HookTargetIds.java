@@ -8,8 +8,15 @@ import java.util.List;
 public final class HookTargetIds {
     private HookTargetIds() {}
 
+    public static final String STATUS_NOT_APPLICABLE_ROM_ABSENT =
+            "NOT_APPLICABLE:ROM_FEATURE_ABSENT";
+
     public static final String DIAGNOSTICS_BRIDGE_STARTUP = "diagnostics_bridge_startup";
     public static final String ATHENA_PERIODIC = "athena_periodic";
+    public static final String ATHENA_ONEKEY_BG = "athena_onekey_bg";
+    public static final String ATHENA_DEEP_CLEAR = "athena_deep_clear";
+    public static final String ATHENA_AI_BATTERY_CLEAR = "athena_ai_battery_clear";
+    public static final String ATHENA_EXTERNAL_CLEAR = "athena_external_clear";
     public static final String OGUARD_KILL = "oguard_kill";
     public static final String OGUARD_FORCE_STOP = "oguard_force_stop";
     public static final String FAST_CLEAR_DISPATCH = "fast_clear_dispatch";
@@ -31,6 +38,10 @@ public final class HookTargetIds {
     private static final List<String> ALL = Collections.unmodifiableList(Arrays.asList(
             DIAGNOSTICS_BRIDGE_STARTUP,
             ATHENA_PERIODIC,
+            ATHENA_ONEKEY_BG,
+            ATHENA_DEEP_CLEAR,
+            ATHENA_AI_BATTERY_CLEAR,
+            ATHENA_EXTERNAL_CLEAR,
             OGUARD_KILL,
             OGUARD_FORCE_STOP,
             FAST_CLEAR_DISPATCH,
@@ -82,6 +93,10 @@ public final class HookTargetIds {
     /** Returns true if the target hooks classes hosted inside Athena's APK ClassLoader. */
     public static boolean isAthenaTarget(String hookTargetId) {
         return ATHENA_PERIODIC.equals(hookTargetId)
+                || ATHENA_ONEKEY_BG.equals(hookTargetId)
+                || ATHENA_DEEP_CLEAR.equals(hookTargetId)
+                || ATHENA_AI_BATTERY_CLEAR.equals(hookTargetId)
+                || ATHENA_EXTERNAL_CLEAR.equals(hookTargetId)
                 || FAST_CLEAR_DISPATCH.equals(hookTargetId)
                 || TOURNAMENT.equals(hookTargetId)
                 || MEMORY_GUARD_DISPATCH.equals(hookTargetId);

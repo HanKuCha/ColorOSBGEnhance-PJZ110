@@ -114,6 +114,77 @@ public final class AthenaTerminalGateTest {
     }
 
     @Test
+    public void clearDispatchProtectsTournamentDeepAiBatteryAndBgWhileAllowingManualClears()
+            throws Throwable {
+        RecordingDiagnostics diagnostics = new RecordingDiagnostics();
+        RuntimeConfigSnapshot snapshot = snapshot(
+                true, false, policies(KillPolicy.all()), Map.of());
+        AthenaTerminalGate gate = activeGate(
+                resolverFor(snapshot, Map.of(PROTECTED, UID), false),
+                diagnostics);
+        ProcDetailInfo protectedProc = process(PROTECTED, UID, PID);
+
+        // Tournament (78), DeepClear (3, 32), AI battery (81), Onekey bg (1, 33, 63) -> return 0
+        for (int code : new int[]{78, 3, 32, 81, 1, 33, 63}) {
+            FakeChain chain = returning(
+                    Integer.valueOf(2),
+                    new b4.l(code),
+                    protectedProc,
+                    new ClearRecord(),
+                    new KeepRecord(),
+                    new d3.a(),
+                    List.of(),
+                    false,
+                    "reason",
+                    true);
+            assertEquals("code=" + code, Integer.valueOf(0), gate.interceptClearDispatch(chain));
+            assertEquals("code=" + code, 0, chain.proceedCalls());
+        }
+
+        // Manual user clears (Recents=2, PhoneManager=12, Renew=80) MUST NEVER be blocked!
+        for (int manualCode : new int[]{2, 12, 13, 16, 31, 80}) {
+            FakeChain chain = returning(
+                    Integer.valueOf(2),
+                    new b4.l(manualCode),
+                    protectedProc,
+                    new ClearRecord(),
+                    new KeepRecord(),
+                    new d3.a(),
+                    List.of(),
+                    false,
+                    "manual",
+                    true);
+            assertEquals("manual=" + manualCode,
+                    Integer.valueOf(2), gate.interceptClearDispatch(chain));
+            assertEquals("manual=" + manualCode, 1, chain.proceedCalls());
+        }
+
+        // External clear filter (500..517) blocks protected app returning keepType 6
+        FakeChain extBlocked = returning(
+                Integer.valueOf(-1),
+                new b4.l(505),
+                new Object(),
+                new Object(),
+                new KeepRecord(),
+                protectedProc,
+                true);
+        assertEquals(Integer.valueOf(6), gate.interceptClearFilter(extBlocked));
+        assertEquals(0, extBlocked.proceedCalls());
+
+        // Non-external code in filter passes straight through
+        FakeChain nonExt = returning(
+                Integer.valueOf(-1),
+                new b4.l(2),
+                new Object(),
+                new Object(),
+                new KeepRecord(),
+                protectedProc,
+                true);
+        assertEquals(Integer.valueOf(-1), gate.interceptClearFilter(nonExt));
+        assertEquals(1, nonExt.proceedCalls());
+    }
+
+    @Test
     public void allSixUniqueHooksMustInstallBeforeAnyCallbackActivates() throws Throwable {
         AtomicInteger decisions = new AtomicInteger();
         RecordingDiagnostics diagnostics = new RecordingDiagnostics();
@@ -240,6 +311,10 @@ public final class AthenaTerminalGateTest {
 
         assertEquals(Arrays.asList(
                 HookTargetIds.ATHENA_PERIODIC,
+                HookTargetIds.ATHENA_ONEKEY_BG,
+                HookTargetIds.ATHENA_DEEP_CLEAR,
+                HookTargetIds.ATHENA_AI_BATTERY_CLEAR,
+                HookTargetIds.ATHENA_EXTERNAL_CLEAR,
                 HookTargetIds.FAST_CLEAR_DISPATCH,
                 HookTargetIds.TOURNAMENT,
                 HookTargetIds.MEMORY_GUARD_DISPATCH),
@@ -247,12 +322,27 @@ public final class AthenaTerminalGateTest {
                         hooks.get(0).hookTargetId(),
                         hooks.get(1).hookTargetId(),
                         hooks.get(2).hookTargetId(),
-                        hooks.get(3).hookTargetId()));
-        for (FeatureHook hook : hooks) {
-            assertEquals(
-                    "INSTALLED:terminals=6,deopt=11",
-                    hook.install(getClass().getClassLoader()));
-        }
+                        hooks.get(3).hookTargetId(),
+                        hooks.get(4).hookTargetId(),
+                        hooks.get(5).hookTargetId(),
+                        hooks.get(6).hookTargetId(),
+                        hooks.get(7).hookTargetId()));
+        assertEquals("INSTALLED:terminals=6,deopt=11",
+                hooks.get(0).install(getClass().getClassLoader()));
+        assertEquals(HookTargetIds.STATUS_NOT_APPLICABLE_ROM_ABSENT,
+                hooks.get(1).install(getClass().getClassLoader()));
+        assertEquals(HookTargetIds.STATUS_NOT_APPLICABLE_ROM_ABSENT,
+                hooks.get(2).install(getClass().getClassLoader()));
+        assertEquals(HookTargetIds.STATUS_NOT_APPLICABLE_ROM_ABSENT,
+                hooks.get(3).install(getClass().getClassLoader()));
+        assertEquals(HookTargetIds.STATUS_NOT_APPLICABLE_ROM_ABSENT,
+                hooks.get(4).install(getClass().getClassLoader()));
+        assertEquals("INSTALLED:terminals=6,deopt=11",
+                hooks.get(5).install(getClass().getClassLoader()));
+        assertEquals("INSTALLED:terminals=6,deopt=11",
+                hooks.get(6).install(getClass().getClassLoader()));
+        assertEquals("INSTALLED:terminals=6,deopt=11",
+                hooks.get(7).install(getClass().getClassLoader()));
         assertEquals(11, deoptimizer.calls.get());
         assertEquals(6, installer.calls.get());
     }

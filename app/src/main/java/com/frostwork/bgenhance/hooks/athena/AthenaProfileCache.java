@@ -5,6 +5,7 @@ import com.frostwork.bgenhance.hooks.athena.AthenaProfileSpec.AccessorSpec;
 import com.frostwork.bgenhance.hooks.athena.AthenaProfileSpec.CallerDescriptor;
 import com.frostwork.bgenhance.hooks.athena.AthenaProfileSpec.MethodDescriptor;
 import com.frostwork.bgenhance.hooks.athena.AthenaTerminalRuntime.Capability;
+import com.frostwork.bgenhance.hooks.athena.AthenaTerminalRuntime.OptionalCapability;
 import com.frostwork.bgenhance.hooks.athena.AthenaTerminalRuntime.SharedMemoryCapability;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -246,6 +247,14 @@ final class AthenaProfileCache {
         }
         out.put("shared", shared);
 
+        JSONObject optional = new JSONObject();
+        for (OptionalCapability cap : profile.optionalCapabilities()) {
+            optional.put(cap.name(), encodeMethod(profile.optionalCapability(cap)));
+        }
+        out.put("optional", optional);
+        out.put("overspeedListField", profile.overspeedListFieldName());
+        out.put("aiBatteryClearPresent", profile.aiBatteryClearPresent());
+
         AccessorSpec acc = profile.accessors();
         JSONObject accObj = new JSONObject();
         accObj.put("memoryOwnerClass", acc.memoryOwnerClass());
@@ -271,6 +280,7 @@ final class AthenaProfileCache {
         JSONObject capsObj = obj.optJSONObject("capabilities");
         JSONArray callersArr = obj.optJSONArray("callers");
         JSONObject sharedObj = obj.optJSONObject("shared");
+        JSONObject optionalObj = obj.optJSONObject("optional");
         JSONObject accObj = obj.optJSONObject("accessors");
         if (capsObj == null || callersArr == null || accObj == null) return null;
 
@@ -304,6 +314,20 @@ final class AthenaProfileCache {
             if (shared.size() != sharedObj.length()) return null;
         }
 
+        EnumMap<OptionalCapability, MethodDescriptor> optional =
+                new EnumMap<>(OptionalCapability.class);
+        if (optionalObj != null && optionalObj.length() > 0) {
+            for (OptionalCapability cap : OptionalCapability.values()) {
+                if (!optionalObj.has(cap.name())) continue;
+                MethodDescriptor desc = decodeMethod(optionalObj.optJSONObject(cap.name()));
+                if (desc == null) return null;
+                optional.put(cap, desc);
+            }
+            if (optional.size() != optionalObj.length()) return null;
+        }
+        String overspeedListField = obj.optString("overspeedListField", "");
+        boolean aiBatteryClearPresent = obj.optBoolean("aiBatteryClearPresent", false);
+
         AccessorSpec acc = new AccessorSpec(
                 accObj.optString("memoryOwnerClass", ""),
                 accObj.optString("actionFieldName", ""),
@@ -321,7 +345,15 @@ final class AthenaProfileCache {
                 accObj.optString("groupCandidatesMethod", ""));
 
         AthenaProfileSpec spec = new AthenaProfileSpec(
-                CACHED_PROFILE_ID, true, caps, callers, shared, acc);
+                CACHED_PROFILE_ID,
+                true,
+                caps,
+                callers,
+                shared,
+                optional,
+                overspeedListField,
+                aiBatteryClearPresent,
+                acc);
         return hasValidAbiStructure(spec) ? spec : null;
     }
 
@@ -395,6 +427,59 @@ final class AthenaProfileCache {
                     || !hasPublicInstanceSig(entry, "void",
                             "int", "int", "java.lang.String", "int", "int", "int",
                             "java.lang.String", "java.lang.String", "java.lang.String")) {
+                return false;
+            }
+        }
+
+        String baseClass = spec.accessors().actionCodeDeclaringClass();
+        MethodDescriptor clearDispatch = spec.optionalCapability(
+                OptionalCapability.CLEAR_ACTION_DISPATCH);
+        if (clearDispatch != null) {
+            int masked = clearDispatch.modifiers() & ~(Modifier.FINAL | Modifier.SYNCHRONIZED);
+            String[] params = clearDispatch.parameterTypes();
+            if (!baseClass.equals(clearDispatch.owner())
+                    || masked != 0
+                    || !"int".equals(clearDispatch.returnType())
+                    || params.length != 8
+                    || !PROC_DETAIL_CLASS.equals(params[0])
+                    || !CLEAR_RECORD_CLASS.equals(params[1])
+                    || !KEEP_RECORD_CLASS.equals(params[2])
+                    || !"java.util.List".equals(params[4])
+                    || !"boolean".equals(params[5])
+                    || !"java.lang.String".equals(params[6])
+                    || !"boolean".equals(params[7])) {
+                return false;
+            }
+        }
+
+        MethodDescriptor clearFilter = spec.optionalCapability(
+                OptionalCapability.CLEAR_ACTION_FILTER);
+        if (clearFilter != null) {
+            int masked = clearFilter.modifiers() & ~(Modifier.FINAL | Modifier.SYNCHRONIZED);
+            String[] params = clearFilter.parameterTypes();
+            if (!baseClass.equals(clearFilter.owner())
+                    || masked != Modifier.PUBLIC
+                    || !"int".equals(clearFilter.returnType())
+                    || params.length != 5
+                    || !KEEP_RECORD_CLASS.equals(params[2])
+                    || !PROC_DETAIL_CLASS.equals(params[3])
+                    || !"boolean".equals(params[4])) {
+                return false;
+            }
+        }
+
+        MethodDescriptor overspeed = spec.optionalCapability(
+                OptionalCapability.MEMORY_OVERSPEED);
+        if (overspeed != null) {
+            String[] params = overspeed.parameterTypes();
+            if (!memOwner.equals(overspeed.owner())
+                    || !isPrivateInstance(overspeed.modifiers())
+                    || !"void".equals(overspeed.returnType())
+                    || params.length != 3
+                    || !"boolean".equals(params[0])
+                    || !"java.util.Map".equals(params[1])
+                    || !stateType.equals(params[2])
+                    || spec.overspeedListFieldName().isEmpty()) {
                 return false;
             }
         }

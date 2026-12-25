@@ -135,6 +135,20 @@ public final class AthenaTerminalRuntime {
                     sharedCapability,
                     resolve(profileSpec.sharedMemoryCapability(sharedCapability), loader));
         }
+
+        EnumMap<OptionalCapability, Entry> optional =
+                new EnumMap<>(OptionalCapability.class);
+        for (OptionalCapability optCap : profileSpec.optionalCapabilities()) {
+            optional.put(
+                    optCap,
+                    resolve(profileSpec.optionalCapability(optCap), loader));
+        }
+
+        boolean aiBatteryPresent = profileSpec.isDynamic()
+                ? profileSpec.aiBatteryClearPresent()
+                : (staticProfile == AbiProfile.COLOROS17_CLEAR
+                        && isClassPresent(COLOROS17_CLEAR_PACKAGE + "b", loader));
+
         return new CapabilityMatrix(
                 staticProfile,
                 profileSpec,
@@ -142,8 +156,19 @@ public final class AthenaTerminalRuntime {
                 enumCallers,
                 callerEntries,
                 shared,
+                optional,
+                aiBatteryPresent,
                 encodedProfileJson,
                 null);
+    }
+
+    private static boolean isClassPresent(String className, ClassLoader loader) {
+        try {
+            Class.forName(className, false, loader);
+            return true;
+        } catch (ClassNotFoundException | LinkageError | RuntimeException error) {
+            return false;
+        }
     }
 
     private static boolean isBetterDiagnostic(
@@ -462,6 +487,12 @@ public final class AthenaTerminalRuntime {
         MEMORY_SHARED_ENTRY
     }
 
+    public enum OptionalCapability {
+        CLEAR_ACTION_DISPATCH,
+        CLEAR_ACTION_FILTER,
+        MEMORY_OVERSPEED
+    }
+
     public enum Status {
         AVAILABLE,
         MISSING_CLASS,
@@ -480,7 +511,9 @@ public final class AthenaTerminalRuntime {
                 "D",
                 legacyCapabilities(),
                 legacyCallers(),
-                new EnumMap<>(SharedMemoryCapability.class)),
+                new EnumMap<>(SharedMemoryCapability.class),
+                legacyB4E4OptionalCapabilities(),
+                "v"),
         LEGACY_X3_A4(
                 "legacy_x3_a4",
                 "a4.t",
@@ -490,7 +523,9 @@ public final class AthenaTerminalRuntime {
                 "D",
                 legacyX3A4Capabilities(),
                 legacyX3A4Callers(),
-                new EnumMap<>(SharedMemoryCapability.class)),
+                new EnumMap<>(SharedMemoryCapability.class),
+                legacyX3A4OptionalCapabilities(),
+                ""),
         COLOROS17_CLEAR(
                 "coloros17_clear",
                 COLOROS17_MEMORY_OWNER,
@@ -500,7 +535,9 @@ public final class AthenaTerminalRuntime {
                 "E",
                 colorOs17Capabilities(),
                 colorOs17Callers(),
-                colorOs17SharedMemoryCapabilities());
+                colorOs17SharedMemoryCapabilities(),
+                colorOs17OptionalCapabilities(),
+                "y");
 
         private final String id;
         private final String memoryOwner;
@@ -512,6 +549,8 @@ public final class AthenaTerminalRuntime {
         private final Map<DirectCaller, MethodSpec> callers;
         private final Map<SharedMemoryCapability, MethodSpec> sharedMemoryCapabilities;
         private final List<SharedMemoryCapability> sharedMemoryCapabilityOrder;
+        private final Map<OptionalCapability, MethodSpec> optionalCapabilities;
+        private final String overspeedListFieldName;
         private final AthenaProfileSpec profileSpec;
 
         AbiProfile(
@@ -523,7 +562,9 @@ public final class AthenaTerminalRuntime {
                 String actionCodeMethodName,
                 EnumMap<Capability, MethodSpec> capabilities,
                 EnumMap<DirectCaller, MethodSpec> callers,
-                EnumMap<SharedMemoryCapability, MethodSpec> sharedMemoryCapabilities) {
+                EnumMap<SharedMemoryCapability, MethodSpec> sharedMemoryCapabilities,
+                EnumMap<OptionalCapability, MethodSpec> optionalCapabilities,
+                String overspeedListFieldName) {
             this.id = Objects.requireNonNull(id, "id");
             this.memoryOwner = Objects.requireNonNull(memoryOwner, "memoryOwner");
             this.actionFieldName = Objects.requireNonNull(actionFieldName, "actionFieldName");
@@ -543,6 +584,11 @@ public final class AthenaTerminalRuntime {
                             sharedMemoryCapabilities, "sharedMemoryCapabilities")));
             this.sharedMemoryCapabilityOrder = Collections.unmodifiableList(
                     new ArrayList<>(this.sharedMemoryCapabilities.keySet()));
+            this.optionalCapabilities = Collections.unmodifiableMap(
+                    new EnumMap<>(Objects.requireNonNull(
+                            optionalCapabilities, "optionalCapabilities")));
+            this.overspeedListFieldName =
+                    overspeedListFieldName == null ? "" : overspeedListFieldName;
             this.profileSpec = buildProfileSpec();
         }
 
@@ -563,6 +609,11 @@ public final class AthenaTerminalRuntime {
             for (SharedMemoryCapability shared : sharedMemoryCapabilityOrder) {
                 sharedSpecs.put(shared, toDescriptor(sharedMemoryCapabilities.get(shared)));
             }
+            EnumMap<OptionalCapability, AthenaProfileSpec.MethodDescriptor> optionalSpecs =
+                    new EnumMap<>(OptionalCapability.class);
+            for (Map.Entry<OptionalCapability, MethodSpec> entry : optionalCapabilities.entrySet()) {
+                optionalSpecs.put(entry.getKey(), toDescriptor(entry.getValue()));
+            }
             AthenaProfileSpec.AccessorSpec accessors =
                     AthenaProfileSpec.AccessorSpec.withDefaultModelGetters(
                             memoryOwner,
@@ -571,7 +622,15 @@ public final class AthenaTerminalRuntime {
                             actionCodeDeclaringClass,
                             actionCodeMethodName);
             return new AthenaProfileSpec(
-                    id, false, capSpecs, callerSpecs, sharedSpecs, accessors);
+                    id,
+                    false,
+                    capSpecs,
+                    callerSpecs,
+                    sharedSpecs,
+                    optionalSpecs,
+                    overspeedListFieldName,
+                    false,
+                    accessors);
         }
 
         private static AthenaProfileSpec.MethodDescriptor toDescriptor(MethodSpec spec) {
@@ -1030,6 +1089,97 @@ public final class AthenaTerminalRuntime {
         return specs;
     }
 
+    private static EnumMap<OptionalCapability, MethodSpec> legacyB4E4OptionalCapabilities() {
+        EnumMap<OptionalCapability, MethodSpec> specs = new EnumMap<>(OptionalCapability.class);
+        specs.put(OptionalCapability.CLEAR_ACTION_DISPATCH, new ResolvedSpec(
+                "b4.l",
+                "f",
+                0,
+                "int",
+                "com.oplus.app.athena.ProcDetailInfo",
+                "com.oplus.app.athena.ClearRecord",
+                "com.oplus.app.athena.KeepRecord",
+                "d3.a",
+                "java.util.List",
+                "boolean",
+                "java.lang.String",
+                "boolean"));
+        specs.put(OptionalCapability.CLEAR_ACTION_FILTER, new ResolvedSpec(
+                "b4.l",
+                "h0",
+                Modifier.PUBLIC,
+                "int",
+                "b4.w1",
+                "b4.n0",
+                "com.oplus.app.athena.KeepRecord",
+                "com.oplus.app.athena.ProcDetailInfo",
+                "boolean"));
+        specs.put(OptionalCapability.MEMORY_OVERSPEED, new ResolvedSpec(
+                "e4.t",
+                "z0",
+                Modifier.PRIVATE,
+                "void",
+                "boolean",
+                "java.util.Map",
+                "e4.y"));
+        return specs;
+    }
+
+    private static EnumMap<OptionalCapability, MethodSpec> legacyX3A4OptionalCapabilities() {
+        EnumMap<OptionalCapability, MethodSpec> specs = new EnumMap<>(OptionalCapability.class);
+        specs.put(OptionalCapability.CLEAR_ACTION_DISPATCH, new ResolvedSpec(
+                "x3.m",
+                "f",
+                0,
+                "int",
+                "com.oplus.app.athena.ProcDetailInfo",
+                "com.oplus.app.athena.ClearRecord",
+                "com.oplus.app.athena.KeepRecord",
+                "a3.a",
+                "java.util.List",
+                "boolean",
+                "java.lang.String",
+                "boolean"));
+        return specs;
+    }
+
+    private static EnumMap<OptionalCapability, MethodSpec> colorOs17OptionalCapabilities() {
+        String clearBase = COLOROS17_CLEAR_PACKAGE + "c";
+        EnumMap<OptionalCapability, MethodSpec> specs = new EnumMap<>(OptionalCapability.class);
+        specs.put(OptionalCapability.CLEAR_ACTION_DISPATCH, new ResolvedSpec(
+                clearBase,
+                "f",
+                0,
+                "int",
+                "com.oplus.app.athena.ProcDetailInfo",
+                "com.oplus.app.athena.ClearRecord",
+                "com.oplus.app.athena.KeepRecord",
+                "r0.a",
+                "java.util.List",
+                "boolean",
+                "java.lang.String",
+                "boolean"));
+        specs.put(OptionalCapability.CLEAR_ACTION_FILTER, new ResolvedSpec(
+                clearBase,
+                "m0",
+                Modifier.PUBLIC,
+                "int",
+                COLOROS17_CLEAR_PACKAGE + "t",
+                COLOROS17_CLEAR_PACKAGE + "i",
+                "com.oplus.app.athena.KeepRecord",
+                "com.oplus.app.athena.ProcDetailInfo",
+                "boolean"));
+        specs.put(OptionalCapability.MEMORY_OVERSPEED, new ResolvedSpec(
+                COLOROS17_MEMORY_OWNER,
+                "S0",
+                Modifier.PRIVATE,
+                "void",
+                "boolean",
+                "java.util.Map",
+                "s1.y"));
+        return specs;
+    }
+
     public static final class CallerEntry {
         private final String label;
         private final AthenaProfileSpec.MethodDescriptor spec;
@@ -1060,6 +1210,8 @@ public final class AthenaTerminalRuntime {
         private final Map<DirectCaller, Entry> callers;
         private final List<CallerEntry> callerEntries;
         private final Map<SharedMemoryCapability, Entry> sharedMemoryCapabilities;
+        private final Map<OptionalCapability, Entry> optionalCapabilities;
+        private final boolean aiBatteryClearPresent;
         private final String encodedProfileJson;
         private final String dynamicFailure;
 
@@ -1070,6 +1222,8 @@ public final class AthenaTerminalRuntime {
                 EnumMap<DirectCaller, Entry> callers,
                 List<CallerEntry> callerEntries,
                 EnumMap<SharedMemoryCapability, Entry> sharedMemoryCapabilities,
+                EnumMap<OptionalCapability, Entry> optionalCapabilities,
+                boolean aiBatteryClearPresent,
                 String encodedProfileJson,
                 String dynamicFailure) {
             this.profile = profile;
@@ -1080,6 +1234,10 @@ public final class AthenaTerminalRuntime {
             this.sharedMemoryCapabilities = Collections.unmodifiableMap(
                     new EnumMap<>(Objects.requireNonNull(
                             sharedMemoryCapabilities, "sharedMemoryCapabilities")));
+            this.optionalCapabilities = Collections.unmodifiableMap(
+                    new EnumMap<>(Objects.requireNonNull(
+                            optionalCapabilities, "optionalCapabilities")));
+            this.aiBatteryClearPresent = aiBatteryClearPresent;
             this.encodedProfileJson = encodedProfileJson;
             this.dynamicFailure = dynamicFailure;
         }
@@ -1096,6 +1254,8 @@ public final class AthenaTerminalRuntime {
                     new EnumMap<>(DirectCaller.class),
                     Collections.emptyList(),
                     new EnumMap<>(SharedMemoryCapability.class),
+                    new EnumMap<>(OptionalCapability.class),
+                    false,
                     null,
                     Objects.requireNonNull(reason, "reason"));
         }
@@ -1178,6 +1338,36 @@ public final class AthenaTerminalRuntime {
             Entry entry = sharedMemoryCapabilities.get(
                     Objects.requireNonNull(capability, "capability"));
             return entry == null ? null : entry.method;
+        }
+
+        public Status optionalStatus(OptionalCapability capability) {
+            Objects.requireNonNull(capability, "capability");
+            if (profileSpec == null || profileSpec.optionalCapability(capability) == null) {
+                return Status.MISSING_METHOD;
+            }
+            Entry entry = optionalCapabilities.get(capability);
+            return entry == null ? Status.MISSING_METHOD : entry.status;
+        }
+
+        public Method optionalMethodOrNull(OptionalCapability capability) {
+            Entry entry = optionalCapabilities.get(
+                    Objects.requireNonNull(capability, "capability"));
+            return entry == null ? null : entry.method;
+        }
+
+        public boolean matches(OptionalCapability capability, Method method) {
+            if (profileSpec == null || capability == null) return false;
+            AthenaProfileSpec.MethodDescriptor spec =
+                    profileSpec.optionalCapability(capability);
+            return spec != null && spec.matches(method);
+        }
+
+        public String overspeedListFieldName() {
+            return profileSpec == null ? "" : profileSpec.overspeedListFieldName();
+        }
+
+        public boolean isAiBatteryClearPresent() {
+            return aiBatteryClearPresent;
         }
 
         public boolean allAvailable() {

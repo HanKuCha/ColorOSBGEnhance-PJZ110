@@ -22,6 +22,11 @@ final class AthenaProfileSpec {
     private final Map<AthenaTerminalRuntime.SharedMemoryCapability, MethodDescriptor>
             sharedMemoryCapabilities;
     private final List<AthenaTerminalRuntime.SharedMemoryCapability> sharedMemoryOrder;
+    private final Map<AthenaTerminalRuntime.OptionalCapability, MethodDescriptor>
+            optionalCapabilities;
+    private final List<AthenaTerminalRuntime.OptionalCapability> optionalCapabilityOrder;
+    private final String overspeedListFieldName;
+    private final boolean aiBatteryClearPresent;
     private final AccessorSpec accessors;
 
     AthenaProfileSpec(
@@ -31,6 +36,30 @@ final class AthenaProfileSpec {
             List<CallerDescriptor> callers,
             Map<AthenaTerminalRuntime.SharedMemoryCapability, MethodDescriptor>
                     sharedMemoryCapabilities,
+            AccessorSpec accessors) {
+        this(
+                id,
+                dynamic,
+                capabilities,
+                callers,
+                sharedMemoryCapabilities,
+                Collections.emptyMap(),
+                "",
+                false,
+                accessors);
+    }
+
+    AthenaProfileSpec(
+            String id,
+            boolean dynamic,
+            Map<AthenaTerminalRuntime.Capability, MethodDescriptor> capabilities,
+            List<CallerDescriptor> callers,
+            Map<AthenaTerminalRuntime.SharedMemoryCapability, MethodDescriptor>
+                    sharedMemoryCapabilities,
+            Map<AthenaTerminalRuntime.OptionalCapability, MethodDescriptor>
+                    optionalCapabilities,
+            String overspeedListFieldName,
+            boolean aiBatteryClearPresent,
             AccessorSpec accessors) {
         this.id = requireNonEmpty(id, "id");
         this.dynamic = dynamic;
@@ -68,6 +97,23 @@ final class AthenaProfileSpec {
         this.sharedMemoryCapabilities = Collections.unmodifiableMap(sharedCopy);
         this.sharedMemoryOrder = Collections.unmodifiableList(
                 new ArrayList<>(this.sharedMemoryCapabilities.keySet()));
+
+        EnumMap<AthenaTerminalRuntime.OptionalCapability, MethodDescriptor> optionalCopy =
+                new EnumMap<>(AthenaTerminalRuntime.OptionalCapability.class);
+        if (optionalCapabilities != null) {
+            for (Map.Entry<AthenaTerminalRuntime.OptionalCapability, MethodDescriptor> entry
+                    : optionalCapabilities.entrySet()) {
+                optionalCopy.put(
+                        Objects.requireNonNull(entry.getKey(), "optionalKey"),
+                        Objects.requireNonNull(entry.getValue(), "optionalValue"));
+            }
+        }
+        this.optionalCapabilities = Collections.unmodifiableMap(optionalCopy);
+        this.optionalCapabilityOrder = Collections.unmodifiableList(
+                new ArrayList<>(this.optionalCapabilities.keySet()));
+        this.overspeedListFieldName =
+                overspeedListFieldName == null ? "" : overspeedListFieldName;
+        this.aiBatteryClearPresent = aiBatteryClearPresent;
         this.accessors = Objects.requireNonNull(accessors, "accessors");
     }
 
@@ -81,6 +127,9 @@ final class AthenaProfileSpec {
                 capabilities,
                 callers,
                 sharedMemoryCapabilities,
+                optionalCapabilities,
+                overspeedListFieldName,
+                aiBatteryClearPresent,
                 accessors);
     }
 
@@ -99,6 +148,18 @@ final class AthenaProfileSpec {
         return sharedMemoryCapabilities.get(Objects.requireNonNull(capability, "capability"));
     }
 
+    List<AthenaTerminalRuntime.OptionalCapability> optionalCapabilities() {
+        return optionalCapabilityOrder;
+    }
+
+    MethodDescriptor optionalCapability(
+            AthenaTerminalRuntime.OptionalCapability capability) {
+        return optionalCapabilities.get(Objects.requireNonNull(capability, "capability"));
+    }
+
+    String overspeedListFieldName() { return overspeedListFieldName; }
+    boolean aiBatteryClearPresent() { return aiBatteryClearPresent; }
+
     AccessorSpec accessors() { return accessors; }
 
     @Override
@@ -107,17 +168,28 @@ final class AthenaProfileSpec {
         if (!(other instanceof AthenaProfileSpec)) return false;
         AthenaProfileSpec that = (AthenaProfileSpec) other;
         return dynamic == that.dynamic
+                && aiBatteryClearPresent == that.aiBatteryClearPresent
                 && id.equals(that.id)
                 && capabilities.equals(that.capabilities)
                 && callers.equals(that.callers)
                 && sharedMemoryCapabilities.equals(that.sharedMemoryCapabilities)
+                && optionalCapabilities.equals(that.optionalCapabilities)
+                && overspeedListFieldName.equals(that.overspeedListFieldName)
                 && accessors.equals(that.accessors);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(
-                id, dynamic, capabilities, callers, sharedMemoryCapabilities, accessors);
+                id,
+                dynamic,
+                capabilities,
+                callers,
+                sharedMemoryCapabilities,
+                optionalCapabilities,
+                overspeedListFieldName,
+                aiBatteryClearPresent,
+                accessors);
     }
 
     static final class MethodDescriptor {

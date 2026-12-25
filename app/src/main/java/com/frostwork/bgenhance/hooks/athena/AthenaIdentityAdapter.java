@@ -60,7 +60,8 @@ public final class AthenaIdentityAdapter {
             CandidateAccessors candidate = CandidateAccessors.create(
                     processCandidateType, processType, accessors);
             GroupAccessors group = GroupAccessors.create(groupType, accessors);
-            OwnerAccessors owner = OwnerAccessors.create(memoryOwnerType, accessors);
+            OwnerAccessors owner = OwnerAccessors.create(
+                    memoryOwnerType, accessors, profileSpec.overspeedListFieldName());
             return Preparation.ready(new Prepared(
                     processType,
                     processCandidateType,
@@ -334,6 +335,24 @@ public final class AthenaIdentityAdapter {
             }
         }
 
+        public List<?> resolveOverspeedCandidateList(Object ownerInstance) {
+            if (owner.overspeedList == null
+                    || ownerInstance == null
+                    || !ownerType.isInstance(ownerInstance)) {
+                return null;
+            }
+            try {
+                Object value = owner.overspeedList.get(ownerInstance);
+                return value instanceof List ? (List<?>) value : null;
+            } catch (ReflectiveOperationException | RuntimeException error) {
+                return null;
+            }
+        }
+
+        public boolean hasOverspeedCandidateListAccessor() {
+            return owner.overspeedList != null;
+        }
+
         public ActionCodeResolution resolveActionCode(Object value) {
             if (value == null || !ownerType.isInstance(value)) {
                 return ActionCodeResolution.failed(Failure.INVALID_ACTION_OWNER);
@@ -522,17 +541,25 @@ public final class AthenaIdentityAdapter {
         private final Class<?> actionType;
         private final Class<?> clearBaseType;
         private final Method actionCode;
+        private final Field overspeedList;
 
         private OwnerAccessors(
-                Field action, Class<?> actionType, Class<?> clearBaseType, Method actionCode) {
+                Field action,
+                Class<?> actionType,
+                Class<?> clearBaseType,
+                Method actionCode,
+                Field overspeedList) {
             this.action = action;
             this.actionType = actionType;
             this.clearBaseType = clearBaseType;
             this.actionCode = actionCode;
+            this.overspeedList = overspeedList;
         }
 
         private static OwnerAccessors create(
-                Class<?> ownerType, AthenaProfileSpec.AccessorSpec accessors)
+                Class<?> ownerType,
+                AthenaProfileSpec.AccessorSpec accessors,
+                String overspeedListFieldName)
                 throws NoSuchFieldException, NoSuchMethodException, InvalidAccessorException {
             if (accessors == null
                     || !accessors.memoryOwnerClass().equals(ownerType.getName())) {
@@ -556,8 +583,24 @@ public final class AthenaIdentityAdapter {
                 throw new InvalidAccessorException();
             }
             actionCode.setAccessible(true);
+
+            Field overspeedList = null;
+            if (overspeedListFieldName != null && !overspeedListFieldName.isEmpty()) {
+                try {
+                    Field candidate = ownerType.getDeclaredField(overspeedListFieldName);
+                    if (candidate.getDeclaringClass() == ownerType
+                            && !Modifier.isStatic(candidate.getModifiers())
+                            && List.class.isAssignableFrom(candidate.getType())) {
+                        candidate.setAccessible(true);
+                        overspeedList = candidate;
+                    }
+                } catch (NoSuchFieldException | LinkageError | RuntimeException ignored) {
+                    // Optional field absent on older fixtures or ROM layouts.
+                }
+            }
+
             return new OwnerAccessors(
-                    action, actionType, actionCode.getDeclaringClass(), actionCode);
+                    action, actionType, actionCode.getDeclaringClass(), actionCode, overspeedList);
         }
     }
 

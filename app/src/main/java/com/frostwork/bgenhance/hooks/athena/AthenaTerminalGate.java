@@ -29,6 +29,11 @@ public final class AthenaTerminalGate {
     private static final int PERIODIC_APP_CODE = 321;
     private static final int PERIODIC_SYSTEM_CODE = 322;
     private static final int TOURNAMENT_CODE = 78;
+    private static final int AI_BATTERY_CLEAR_CODE = 81;
+    private static final int OVERSPEED_CODE = 4013;
+    private static final int EXTERNAL_CLEAR_CODE_MIN = 500;
+    private static final int EXTERNAL_CLEAR_CODE_MAX = 599;
+    private static final int EXTERNAL_CLEAR_KEEP_TYPE = 6;
 
     private static final ActionProfile PERIODIC_APP = new ActionProfile(
             KillContext.Path.ATHENA_PERIODIC,
@@ -62,6 +67,9 @@ public final class AthenaTerminalGate {
     private volatile Activation activation;
     private volatile String resolvedProfileJson;
     private volatile boolean shutDown;
+    private volatile boolean clearDispatchInstalled;
+    private volatile boolean clearFilterInstalled;
+    private volatile boolean aiBatteryClearPresent;
     private boolean installAttempted;
     private String installationStatus;
 
@@ -139,11 +147,43 @@ public final class AthenaTerminalGate {
     public List<FeatureHook> targetHooks() {
         return Collections.unmodifiableList(Arrays.asList(
                 new TargetHook(this, HookTargetIds.ATHENA_PERIODIC,
-                        ModuleSettings.KEY_PERIODIC),
-                new TargetHook(this, HookTargetIds.FAST_CLEAR_DISPATCH, ""),
+                        ModuleSettings.KEY_PERIODIC, false),
+                new TargetHook(this, HookTargetIds.ATHENA_ONEKEY_BG,
+                        ModuleSettings.KEY_ATHENA_ONEKEY_BG, true),
+                new TargetHook(this, HookTargetIds.ATHENA_DEEP_CLEAR,
+                        ModuleSettings.KEY_ATHENA_DEEP_CLEAR, true),
+                new TargetHook(this, HookTargetIds.ATHENA_AI_BATTERY_CLEAR,
+                        ModuleSettings.KEY_ATHENA_AI_BATTERY_CLEAR, true),
+                new TargetHook(this, HookTargetIds.ATHENA_EXTERNAL_CLEAR,
+                        ModuleSettings.KEY_ATHENA_EXTERNAL_CLEAR, true),
+                new TargetHook(this, HookTargetIds.FAST_CLEAR_DISPATCH, "", false),
                 new TargetHook(this, HookTargetIds.TOURNAMENT,
-                        ModuleSettings.KEY_TOURNAMENT),
-                new TargetHook(this, HookTargetIds.MEMORY_GUARD_DISPATCH, "")));
+                        ModuleSettings.KEY_TOURNAMENT, false),
+                new TargetHook(this, HookTargetIds.MEMORY_GUARD_DISPATCH, "", false)));
+    }
+
+    synchronized String statusForTarget(String hookTargetId, ClassLoader loader) {
+        String coreStatus = install(loader);
+        if (coreStatus == null || !coreStatus.startsWith("INSTALLED")) {
+            return coreStatus;
+        }
+        if (HookTargetIds.ATHENA_ONEKEY_BG.equals(hookTargetId)
+                || HookTargetIds.ATHENA_DEEP_CLEAR.equals(hookTargetId)) {
+            return clearDispatchInstalled
+                    ? "INSTALLED:optional=clear_dispatch"
+                    : HookTargetIds.STATUS_NOT_APPLICABLE_ROM_ABSENT;
+        }
+        if (HookTargetIds.ATHENA_AI_BATTERY_CLEAR.equals(hookTargetId)) {
+            return (clearDispatchInstalled && aiBatteryClearPresent)
+                    ? "INSTALLED:optional=ai_battery_clear"
+                    : HookTargetIds.STATUS_NOT_APPLICABLE_ROM_ABSENT;
+        }
+        if (HookTargetIds.ATHENA_EXTERNAL_CLEAR.equals(hookTargetId)) {
+            return clearFilterInstalled
+                    ? "INSTALLED:optional=clear_filter"
+                    : HookTargetIds.STATUS_NOT_APPLICABLE_ROM_ABSENT;
+        }
+        return coreStatus;
     }
 
     public String resolvedProfileJson() {
@@ -174,6 +214,9 @@ public final class AthenaTerminalGate {
     private String installFresh(ClassLoader loader) {
         activation = null;
         resolvedProfileJson = null;
+        clearDispatchInstalled = false;
+        clearFilterInstalled = false;
+        aiBatteryClearPresent = false;
 
         AthenaTerminalRuntime.CapabilityMatrix matrix =
                 AthenaTerminalRuntime.inspect(loader, sourceContext);
@@ -266,6 +309,8 @@ public final class AthenaTerminalGate {
                 return "FAILED_FAIL_OPEN:DEOPTIMIZATION=" + callerEntry.label();
             }
         }
+
+        installOptionalCapabilities(loader, matrix, candidate);
         resolvedProfileJson = matrix.encodedProfileJsonOrNull();
         candidate.active = true;
         StringBuilder status = new StringBuilder("INSTALLED:");
@@ -278,6 +323,57 @@ public final class AthenaTerminalGate {
             status.append(",shared=").append(sharedMethods.size());
         }
         return status.toString();
+    }
+
+    private void installOptionalCapabilities(
+            ClassLoader loader,
+            AthenaTerminalRuntime.CapabilityMatrix matrix,
+            Activation candidate) {
+        aiBatteryClearPresent = matrix.isAiBatteryClearPresent();
+
+        Method clearDispatch = validatedOptionalMethod(
+                matrix, AthenaTerminalRuntime.OptionalCapability.CLEAR_ACTION_DISPATCH);
+        if (clearDispatch != null) {
+            try {
+                int count = hookInstaller.hookMatching(
+                        clearDispatch.getDeclaringClass().getName(),
+                        loader,
+                        clearDispatch::equals,
+                        chain -> interceptClearDispatch(chain, candidate));
+                clearDispatchInstalled = (count == 1);
+            } catch (LinkageError | RuntimeException ignored) {
+                clearDispatchInstalled = false;
+            }
+        }
+
+        Method clearFilter = validatedOptionalMethod(
+                matrix, AthenaTerminalRuntime.OptionalCapability.CLEAR_ACTION_FILTER);
+        if (clearFilter != null) {
+            try {
+                int count = hookInstaller.hookMatching(
+                        clearFilter.getDeclaringClass().getName(),
+                        loader,
+                        clearFilter::equals,
+                        chain -> interceptClearFilter(chain, candidate));
+                clearFilterInstalled = (count == 1);
+            } catch (LinkageError | RuntimeException ignored) {
+                clearFilterInstalled = false;
+            }
+        }
+
+        Method overspeed = validatedOptionalMethod(
+                matrix, AthenaTerminalRuntime.OptionalCapability.MEMORY_OVERSPEED);
+        if (overspeed != null && candidate.adapter.hasOverspeedCandidateListAccessor()) {
+            try {
+                hookInstaller.hookMatching(
+                        overspeed.getDeclaringClass().getName(),
+                        loader,
+                        overspeed::equals,
+                        chain -> interceptMemoryOverspeed(chain, candidate));
+            } catch (LinkageError | RuntimeException ignored) {
+                // Optional over-speed filter failure never disables core Athena hooks.
+            }
+        }
     }
 
     Object interceptPeriodicSingle(XposedInterface.Chain chain) throws Throwable {
@@ -430,8 +526,8 @@ public final class AthenaTerminalGate {
             recordFailOpen(event(unknownActionProfile(-1), null));
             return chain.proceed();
         }
-        ActionProfile profile = profileForActionCode(code);
-        if (profile == null || profile.path() != KillContext.Path.MEMORY_GUARD) {
+        ActionProfile profile = profileForScalarCode(code);
+        if (profile == null) {
             return chain.proceed();
         }
         IdentityResolution identity;
@@ -508,6 +604,109 @@ public final class AthenaTerminalGate {
         filtered.removeIf(candidate -> shouldFilterCandidate(
                 current.adapter.resolveCandidate(candidate), profile));
         return chain.proceed(nextArgs);
+    }
+
+    Object interceptClearDispatch(XposedInterface.Chain chain) throws Throwable {
+        return interceptClearDispatch(chain, activation);
+    }
+
+    private Object interceptClearDispatch(
+            XposedInterface.Chain chain, Activation current) throws Throwable {
+        if (!isActive(current)) return chain.proceed();
+        ActionCodeResolution codeResolution;
+        try {
+            codeResolution = current.adapter.resolveDirectActionCode(
+                    chain == null ? null : chain.getThisObject());
+        } catch (Throwable error) {
+            return chain.proceed();
+        }
+        if (!codeResolution.isResolved()) return chain.proceed();
+        int code = codeResolution.code();
+        ActionProfile profile = profileForClearDispatchCode(code);
+        if (profile == null) return chain.proceed();
+
+        IdentityResolution identity;
+        try {
+            identity = current.adapter.resolveProcess(HookUtils.objectArg(chain, 0));
+        } catch (Throwable error) {
+            recordFailOpen(event(profile, null));
+            return chain.proceed();
+        }
+        EvaluationOutcome outcome = evaluateAndRecord(identity, profile);
+        if (outcome == EvaluationOutcome.BLOCK) {
+            return Integer.valueOf(0);
+        }
+        if (outcome == EvaluationOutcome.ALLOW && usesScalarInnerKill(code)) {
+            return proceedWithinMemoryGuardScope(chain);
+        }
+        return chain.proceed();
+    }
+
+    Object interceptClearFilter(XposedInterface.Chain chain) throws Throwable {
+        return interceptClearFilter(chain, activation);
+    }
+
+    private Object interceptClearFilter(
+            XposedInterface.Chain chain, Activation current) throws Throwable {
+        if (!isActive(current)) return chain.proceed();
+        ActionCodeResolution codeResolution;
+        try {
+            codeResolution = current.adapter.resolveDirectActionCode(
+                    chain == null ? null : chain.getThisObject());
+        } catch (Throwable error) {
+            return chain.proceed();
+        }
+        if (!codeResolution.isResolved()) return chain.proceed();
+        int code = codeResolution.code();
+        if (code < EXTERNAL_CLEAR_CODE_MIN || code > EXTERNAL_CLEAR_CODE_MAX) {
+            return chain.proceed();
+        }
+        ActionProfile profile = externalClearProfile(code);
+        IdentityResolution identity;
+        try {
+            identity = current.adapter.resolveProcess(HookUtils.objectArg(chain, 3));
+        } catch (Throwable error) {
+            recordFailOpen(event(profile, null));
+            return chain.proceed();
+        }
+        return shouldBlock(identity, profile)
+                ? Integer.valueOf(EXTERNAL_CLEAR_KEEP_TYPE)
+                : chain.proceed();
+    }
+
+    Object interceptMemoryOverspeed(XposedInterface.Chain chain) throws Throwable {
+        return interceptMemoryOverspeed(chain, activation);
+    }
+
+    private Object interceptMemoryOverspeed(
+            XposedInterface.Chain chain, Activation current) throws Throwable {
+        if (!isActive(current)) return chain.proceed();
+        try {
+            Object memoryEnough = HookUtils.objectArg(chain, 0);
+            if (Boolean.TRUE.equals(memoryEnough)) {
+                return chain.proceed();
+            }
+            Object ownerInstance = chain == null ? null : chain.getThisObject();
+            ActionCodeResolution codeResolution = current.adapter.resolveActionCode(ownerInstance);
+            if (!codeResolution.isResolved() || codeResolution.code() != OVERSPEED_CODE) {
+                return chain.proceed();
+            }
+            List<?> restartList = current.adapter.resolveOverspeedCandidateList(ownerInstance);
+            if (restartList == null || restartList.isEmpty()) {
+                return chain.proceed();
+            }
+            ActionProfile profile = profileForActionCode(OVERSPEED_CODE);
+            if (profile != null) {
+                restartList.removeIf(candidate -> shouldFilterCandidate(
+                        current.adapter.resolveCandidate(candidate), profile));
+            }
+        } catch (Throwable error) {
+            ActionProfile overProfile = profileForActionCode(OVERSPEED_CODE);
+            if (overProfile != null) {
+                recordFailOpen(event(overProfile, null));
+            }
+        }
+        return chain.proceed();
     }
 
     private ActionProfile actionProfile(
@@ -635,6 +834,92 @@ public final class AthenaTerminalGate {
                         context,
                         profile.featureKey,
                         ModuleSettings.defaultFor(profile.featureKey));
+    }
+
+    static ActionProfile profileForClearDispatchCode(int code) {
+        if (code == TOURNAMENT_CODE) {
+            return TOURNAMENT;
+        }
+        if (code == 3 || code == 32) {
+            return new ActionProfile(
+                    KillContext.Path.ATHENA_PERIODIC,
+                    FeatureIds.ATHENA_DEEP_CLEAR,
+                    HookTargetIds.ATHENA_DEEP_CLEAR,
+                    ModuleSettings.KEY_ATHENA_DEEP_CLEAR,
+                    code,
+                    "athena_deep_clear");
+        }
+        if (code == AI_BATTERY_CLEAR_CODE) {
+            return new ActionProfile(
+                    KillContext.Path.ATHENA_PERIODIC,
+                    FeatureIds.ATHENA_AI_BATTERY_CLEAR,
+                    HookTargetIds.ATHENA_AI_BATTERY_CLEAR,
+                    ModuleSettings.KEY_ATHENA_AI_BATTERY_CLEAR,
+                    code,
+                    "athena_ai_battery_clear");
+        }
+        if (isOnekeyBackgroundCode(code)) {
+            return new ActionProfile(
+                    KillContext.Path.ATHENA_PERIODIC,
+                    FeatureIds.ATHENA_ONEKEY_BG,
+                    HookTargetIds.ATHENA_ONEKEY_BG,
+                    ModuleSettings.KEY_ATHENA_ONEKEY_BG,
+                    code,
+                    "athena_onekey_bg");
+        }
+        return null;
+    }
+
+    private static ActionProfile profileForScalarCode(int code) {
+        ActionProfile memProfile = profileForActionCode(code);
+        if (memProfile != null && memProfile.path() == KillContext.Path.MEMORY_GUARD) {
+            return memProfile;
+        }
+        if (code == 3 || code == 32 || code == AI_BATTERY_CLEAR_CODE) {
+            return profileForClearDispatchCode(code);
+        }
+        return null;
+    }
+
+    private static boolean usesScalarInnerKill(int code) {
+        return code == 3 || code == 32 || code == AI_BATTERY_CLEAR_CODE;
+    }
+
+    private static boolean isOnekeyBackgroundCode(int code) {
+        switch (code) {
+            case 1:
+            case 4:
+            case 14:
+            case 22:
+            case 29:
+            case 33:
+            case 34:
+            case 35:
+            case 36:
+            case 37:
+            case 38:
+            case 60:
+            case 61:
+            case 62:
+            case 63:
+            case 64:
+            case 72:
+            case 74:
+            case 82:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static ActionProfile externalClearProfile(int code) {
+        return new ActionProfile(
+                KillContext.Path.OSENSE_PER_PROCESS,
+                FeatureIds.ATHENA_EXTERNAL_CLEAR,
+                HookTargetIds.ATHENA_EXTERNAL_CLEAR,
+                ModuleSettings.KEY_ATHENA_EXTERNAL_CLEAR,
+                code,
+                "athena_external_clear");
     }
 
     static ActionProfile profileForActionCode(int code) {
@@ -830,6 +1115,14 @@ public final class AthenaTerminalGate {
                 ? method : null;
     }
 
+    private static Method validatedOptionalMethod(
+            AthenaTerminalRuntime.CapabilityMatrix matrix,
+            AthenaTerminalRuntime.OptionalCapability capability) {
+        Method method = matrix.optionalMethodOrNull(capability);
+        return method != null && matrix.matches(capability, method)
+                ? method : null;
+    }
+
     private static Method validatedCaller(AthenaTerminalRuntime.CallerEntry callerEntry) {
         if (callerEntry == null) return null;
         Method method = callerEntry.methodOrNull();
@@ -980,16 +1273,23 @@ public final class AthenaTerminalGate {
         private final AthenaTerminalGate gate;
         private final String hookTargetId;
         private final String prefKey;
+        private final boolean optional;
 
-        private TargetHook(AthenaTerminalGate gate, String hookTargetId, String prefKey) {
+        private TargetHook(
+                AthenaTerminalGate gate, String hookTargetId, String prefKey, boolean optional) {
             this.gate = gate;
             this.hookTargetId = hookTargetId;
             this.prefKey = prefKey;
+            this.optional = optional;
         }
 
         @Override public String hookTargetId() { return hookTargetId; }
         @Override public String prefKey() { return prefKey; }
-        @Override public String install(ClassLoader loader) { return gate.install(loader); }
-        @Override public void shutdown() { gate.shutdown(); }
+        @Override public String install(ClassLoader loader) {
+            return gate.statusForTarget(hookTargetId, loader);
+        }
+        @Override public void shutdown() {
+            if (!optional) gate.shutdown();
+        }
     }
 }
