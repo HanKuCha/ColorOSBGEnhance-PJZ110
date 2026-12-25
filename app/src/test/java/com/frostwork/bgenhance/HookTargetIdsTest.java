@@ -17,6 +17,10 @@ public final class HookTargetIdsTest {
         assertEquals(Arrays.asList(
                 "diagnostics_bridge_startup",
                 "athena_periodic",
+                "athena_onekey_bg",
+                "athena_deep_clear",
+                "athena_ai_battery_clear",
+                "athena_external_clear",
                 "oguard_kill",
                 "oguard_force_stop",
                 "fast_clear_dispatch",
@@ -26,11 +30,11 @@ public final class HookTargetIdsTest {
                 "osense_process_kill",
                 "hans_freeze_dispatch",
                 "hans_fast_freeze_dispatch",
+                "android_freeze",
                 "hans_wake_dispatch",
                 "alarm_wake_delivery",
                 "hans_r_to_m_timing",
                 "hans_m_to_f_timing",
-                "hans_core_exemption",
                 "hans_lcd_on_exemption",
                 "hans_resource_dispatch",
                 "hans_active_recovery"
@@ -60,7 +64,9 @@ public final class HookTargetIdsTest {
             int modifiers = field.getModifiers();
             if (field.getType() == String.class
                     && Modifier.isStatic(modifiers)
-                    && Modifier.isFinal(modifiers)) {
+                    && Modifier.isFinal(modifiers)
+                    && !field.getName().startsWith("STATUS_")
+                    && !field.isAnnotationPresent(Deprecated.class)) {
                 result.add((String) field.get(null));
             }
         }

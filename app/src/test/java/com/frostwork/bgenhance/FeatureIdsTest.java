@@ -16,6 +16,10 @@ public final class FeatureIdsTest {
     public void serializedValuesRemainBackwardCompatible() {
         assertEquals(Arrays.asList(
                 "athena_periodic",
+                "athena_onekey_bg",
+                "athena_deep_clear",
+                "athena_ai_battery_clear",
+                "athena_external_clear",
                 "oguard_kill",
                 "oguard_force_stop",
                 "fast_clear_camera_start",
@@ -34,6 +38,7 @@ public final class FeatureIdsTest {
                 "hans_freeze_exemption",
                 "hans_wake",
                 "super_freeze",
+                "android_freeze",
                 "hans_resource",
                 "hans_refreeze",
                 "hans_recovery",
