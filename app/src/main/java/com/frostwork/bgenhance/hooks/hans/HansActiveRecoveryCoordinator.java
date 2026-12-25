@@ -319,14 +319,15 @@ public final class HansActiveRecoveryCoordinator {
             return;
         }
         DispatchResult callDispatch = executeCall(() -> {
-            if (!callMayRun(token, CallPhase.PACKAGE_QUERY)) return;
             Set<String> packages = null;
             Throwable failure = null;
-            try {
-                packages = immutablePackages(
-                        uidPackageSource.findPackagesForUid(request.uid()));
-            } catch (Throwable error) {
-                failure = error;
+            if (callMayRun(token, CallPhase.PACKAGE_QUERY)) {
+                try {
+                    packages = immutablePackages(
+                            uidPackageSource.findPackagesForUid(request.uid()));
+                } catch (Throwable error) {
+                    failure = error;
+                }
             }
             Set<String> result = packages;
             Throwable error = failure;
@@ -340,6 +341,7 @@ public final class HansActiveRecoveryCoordinator {
             if (callDispatch == DispatchResult.REJECTED) {
                 schedulingFailed(request, TerminalOutcome.CALL_EXECUTOR_REJECTED);
             }
+            pump();
         }
     }
 

@@ -40,6 +40,10 @@ public final class HansRefreezeHook implements FeatureHook {
     static final int M_TO_F_MESSAGE = 8;
     static final int FORCE_FREEZE_MESSAGE = 21;
     static final int FAST_FREEZE_EXIT_MESSAGE = 102;
+    static final int LCD_OFF_ALARM_MESSAGE = 103;
+    static final int HIGH_LOADING_MESSAGE = 110;
+    static final int FORCE_TRANSITION_SM_MESSAGE = 112;
+    static final int FROZEN_STATE_ID = 3;
     static final int UNKNOWN_SOURCE_CODE = -1;
     private static final long[] RECOVERY_RETRY_DELAYS_MS =
             {100L, 500L, 2_000L, 5_000L, 10_000L};
@@ -296,6 +300,8 @@ public final class HansRefreezeHook implements FeatureHook {
             return partialStatus(HansRefreezeRuntime.Capability.MIDDLE_PROCESS_MESSAGE);
         }
 
+        installOptionalRepeatTiming(loader);
+
         ResidencyRuntimeState initialState;
         try {
             listenerRegistered = true;
@@ -359,6 +365,46 @@ public final class HansRefreezeHook implements FeatureHook {
         if (method == null || !HansRefreezeRuntime.matches(capability, method)) return false;
         return hookInstaller.hookMatching(
                 className, loader, method::equals, hooker) == 1;
+    }
+
+    private void installOptionalRepeatTiming(ClassLoader loader) {
+        try {
+            Class<?> configCls = Class.forName(CONFIG_CLASS, false, loader);
+            Method repeat = configCls.getDeclaredMethod(
+                    "getImportantAdditionalRepeatTime",
+                    String.class, int.class, int.class, boolean.class, int.class);
+            if (!java.lang.reflect.Modifier.isStatic(repeat.getModifiers())
+                    && repeat.getReturnType() == long.class) {
+                hookInstaller.hookMatching(
+                        CONFIG_CLASS, loader, repeat::equals, this::interceptRepeatTiming);
+            }
+        } catch (ClassNotFoundException | NoSuchMethodException
+                | LinkageError | RuntimeException ignored) {
+            // Optional repeat timing method absent on minimal stubs or older ROMs.
+        }
+    }
+
+    private Object interceptRepeatTiming(XposedInterface.Chain chain) throws Throwable {
+        Object original = chain.proceed();
+        if (!active || !(original instanceof Long)) return original;
+        Object pkgValue = HookUtils.objectArg(chain, 0);
+        Object uidValue = HookUtils.objectArg(chain, 1);
+        Object isRtoMValue = HookUtils.objectArg(chain, 3);
+        if (!(pkgValue instanceof String)
+                || !(uidValue instanceof Integer)
+                || !(isRtoMValue instanceof Boolean)
+                || ((Boolean) isRtoMValue).booleanValue()) {
+            return original;
+        }
+        ResidencyTarget target = HansTimingHook.target((Integer) uidValue, (String) pkgValue);
+        if (target == null) return original;
+        FreezeTimingDecision timing;
+        try {
+            timing = timingResolver.decide(target);
+        } catch (Throwable ignored) {
+            return original;
+        }
+        return applyTimingDelay(original, timing);
     }
 
     Object interceptTiming(XposedInterface.Chain chain) throws Throwable {
@@ -475,29 +521,45 @@ public final class HansRefreezeHook implements FeatureHook {
         Object message = HookUtils.objectArg(chain, 0);
         if (!(message instanceof Message)) return chain.proceed();
         Message value = (Message) message;
-        return interceptMiddleProcess(chain, value.what, value.obj);
+        return interceptMiddleProcess(chain, value, value.what, value.arg1, value.obj);
     }
 
     Object interceptMiddleProcess(XposedInterface.Chain chain, int what) throws Throwable {
-        return interceptMiddleProcess(chain, what, null);
+        return interceptMiddleProcess(chain, null, what, 0, null);
     }
 
     Object interceptMiddleProcess(
             XposedInterface.Chain chain, int what, Object messageObject) throws Throwable {
+        return interceptMiddleProcess(chain, null, what, 0, messageObject);
+    }
+
+    private Object interceptMiddleProcess(
+            XposedInterface.Chain chain,
+            Message rawMessage,
+            int what,
+            int arg1,
+            Object messageObject) throws Throwable {
         if (!active) return chain.proceed();
         if (what == FORCE_FREEZE_MESSAGE) {
             clearFastFreezeOwnershipForForcedMessage(chain.getThisObject());
             return chain.proceed();
         }
         if (what == M_TO_F_MESSAGE) {
-            return interceptTimedRefreeze(chain, messageObject);
+            return interceptTimedRefreeze(chain, rawMessage, messageObject);
+        }
+        if (what == LCD_OFF_ALARM_MESSAGE
+                || what == HIGH_LOADING_MESSAGE
+                || (what == FORCE_TRANSITION_SM_MESSAGE && arg1 == FROZEN_STATE_ID)) {
+            return interceptTimedRefreeze(chain, rawMessage, null);
         }
         if (what == FAST_FREEZE_EXIT_MESSAGE) return interceptFastFreezeExit(chain);
         return chain.proceed();
     }
 
     private Object interceptTimedRefreeze(
-            XposedInterface.Chain chain, Object messageObject) throws Throwable {
+            XposedInterface.Chain chain,
+            Message rawMessage,
+            Object messageObject) throws Throwable {
         RecoveryToken recoveryToken = messageObject instanceof RecoveryToken
                 ? (RecoveryToken) messageObject : null;
         HansRefreezeStateAdapter.Resolution resolution = resolveState(
@@ -632,6 +694,9 @@ public final class HansRefreezeHook implements FeatureHook {
         }
 
         Boolean fastBefore = HansRefreezeStateAdapter.fastFreezePendingOrNull(stateMachine);
+        if (recoveryQueued && rawMessage != null && rawMessage.obj instanceof RecoveryToken) {
+            rawMessage.obj = null;
+        }
         Object original;
         try {
             original = chain.proceed();
@@ -1197,7 +1262,7 @@ public final class HansRefreezeHook implements FeatureHook {
                 break;
             }
         }
-        return prefix + matrix.summary();
+        return prefix + matrix.failureSummary();
     }
 
     private static String partialStatus(HansRefreezeRuntime.Capability capability) {
@@ -1359,29 +1424,6 @@ public final class HansRefreezeHook implements FeatureHook {
                 } else {
                     executor.schedule(runnable, delayMs, TimeUnit.MILLISECONDS);
                 }
-                return true;
-            } catch (Throwable ignored) {
-                if (closed.get()) return false;
-                return startFallback(runnable, delayMs);
-            }
-        }
-
-        private boolean startFallback(Runnable runnable, long delayMs) {
-            try {
-                Thread thread = new Thread(() -> {
-                    if (closed.get()) return;
-                    if (delayMs > 0L) {
-                        try {
-                            Thread.sleep(delayMs);
-                        } catch (InterruptedException error) {
-                            Thread.currentThread().interrupt();
-                            return;
-                        }
-                    }
-                    if (!closed.get()) runnable.run();
-                }, "BgEnhanceHansRecoveryFallback");
-                thread.setDaemon(true);
-                thread.start();
                 return true;
             } catch (Throwable ignored) {
                 return false;

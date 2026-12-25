@@ -7,7 +7,7 @@ import java.util.Objects;
 
 /** Invokes the verified HANS recovery path from a caller-owned background thread. */
 public final class HansActiveRecoveryAdapter {
-    public static final String RECOVERY_REASON = "force";
+    public static final String RECOVERY_REASON = "forceUnfreeze";
     public static final String RECOVERY_COMPONENT = "BgEnhancePolicy";
 
     private final Method managerInstance;
@@ -41,6 +41,15 @@ public final class HansActiveRecoveryAdapter {
                 || managerUnfreeze == null
                 || configInstance == null
                 || configPackage == null) {
+            return null;
+        }
+        try {
+            managerInstance.setAccessible(true);
+            managerReady.setAccessible(true);
+            managerUnfreeze.setAccessible(true);
+            configInstance.setAccessible(true);
+            configPackage.setAccessible(true);
+        } catch (RuntimeException ignored) {
             return null;
         }
         return new HansActiveRecoveryAdapter(

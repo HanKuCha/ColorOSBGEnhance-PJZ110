@@ -249,10 +249,10 @@ public final class HansActiveRecoveryHook implements FeatureHook {
         for (HansActiveRecoveryRuntime.Capability capability
                 : HansActiveRecoveryRuntime.Capability.values()) {
             if (matrix.status(capability) == HansActiveRecoveryRuntime.Status.LOOKUP_FAILED) {
-                return "FAILED_FAIL_OPEN:" + matrix.summary();
+                return "FAILED_FAIL_OPEN:" + matrix.failureSummary();
             }
         }
-        return "UNSUPPORTED_" + matrix.summary();
+        return "UNSUPPORTED_" + matrix.failureSummary();
     }
 
     private static void shutdownQuietly(RecoveryCallExecutor executor) {

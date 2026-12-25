@@ -282,8 +282,10 @@ public final class HansActiveRecoveryPlanner {
             if (baseline.size() <= MAX_TRACKED_UIDS) break;
             baseline.remove(uid);
         }
-        if (baseline.size() > MAX_TRACKED_UIDS) {
-            throw new IllegalStateException("too many active UID policies");
+        while (baseline.size() > MAX_TRACKED_UIDS) {
+            Integer oldest = baseline.keySet().iterator().next();
+            baseline.remove(oldest);
+            forcedRecoveries.remove(oldest);
         }
     }
 
