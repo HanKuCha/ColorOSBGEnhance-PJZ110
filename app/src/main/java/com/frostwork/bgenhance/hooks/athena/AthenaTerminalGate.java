@@ -401,7 +401,7 @@ public final class AthenaTerminalGate {
 
     private Object interceptMemoryEntry(
             XposedInterface.Chain chain, Activation current) throws Throwable {
-        return interceptMemoryScalar(chain, current, 4, 6);
+        return interceptMemoryScalar(chain, current, 5, 8);
     }
 
     private Object interceptMemoryScalar(

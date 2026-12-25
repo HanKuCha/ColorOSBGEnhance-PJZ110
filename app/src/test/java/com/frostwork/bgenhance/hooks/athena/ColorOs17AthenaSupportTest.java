@@ -8,6 +8,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import com.frostwork.bgenhance.FeatureIds;
 import com.frostwork.bgenhance.HookEvent;
 import com.frostwork.bgenhance.hooks.athena.AthenaTerminalRuntime.AbiProfile;
 import com.frostwork.bgenhance.hooks.athena.AthenaTerminalRuntime.Capability;
@@ -443,23 +444,27 @@ public final class ColorOs17AthenaSupportTest {
 
         FakeChain entryProtected = returning(
                 ORIGINAL, null, PID, UID, PROTECTED + ":worker",
-                100, 4008, 0, PROTECTED, "detail", "description");
+                100, 392, 4013, "detail", "description", PROTECTED);
         assertNull(gate.interceptMemoryEntry(entryProtected));
         assertEquals(0, entryProtected.proceedCalls());
 
         FakeChain entryOtherCategory = returning(
                 ORIGINAL, null, PID, UID, PROTECTED,
-                100, 2002, 0, PROTECTED, "detail", "description");
+                100, 392, 2002, "detail", "description", PROTECTED);
         assertSame(ORIGINAL, gate.interceptMemoryEntry(entryOtherCategory));
         assertEquals(1, entryOtherCategory.proceedCalls());
 
         FakeChain entryNonStringPackage = returning(
                 ORIGINAL, null, PID, UID, PROTECTED,
-                100, 4008, 0, Integer.valueOf(1), "detail", "description");
+                100, 392, 4008, "detail", "description", Integer.valueOf(1));
         assertSame(ORIGINAL, gate.interceptMemoryEntry(entryNonStringPackage));
         assertEquals(1, entryNonStringPackage.proceedCalls());
 
         assertEquals(4, diagnostics.failures.size());
+        assertEquals(
+                FeatureIds.MEMORY_OVER,
+                diagnostics.decisions.get(diagnostics.decisions.size() - 1)
+                        .trace().featureId());
     }
 
     @Test
@@ -494,7 +499,7 @@ public final class ColorOs17AthenaSupportTest {
                 null,
                 ignored -> gate.interceptMemoryShared(nestedShared),
                 PID + 1, ALLOWED_UID, ALLOWED + ":worker",
-                100, 4008, 0, ALLOWED, "detail", "description");
+                100, 392, 4008, "detail", "description", ALLOWED);
         FakeChain outerSingle = new FakeChain(
                 owner,
                 ignored -> gate.interceptMemoryEntry(nestedEntry),
@@ -520,7 +525,7 @@ public final class ColorOs17AthenaSupportTest {
                 null,
                 ignored -> gate.interceptMemoryShared(entryNestedShared),
                 PID + 1, ALLOWED_UID, ALLOWED,
-                100, 4008, 0, ALLOWED, "detail", "description");
+                100, 392, 4008, "detail", "description", ALLOWED);
         assertSame(ORIGINAL, gate.interceptMemoryEntry(entryOuter));
         assertEquals(1, entryOuter.proceedCalls());
         assertEquals(1, entryNestedShared.proceedCalls());
@@ -531,7 +536,7 @@ public final class ColorOs17AthenaSupportTest {
                 null,
                 ignored -> { throw vendorFailure; },
                 PID + 1, ALLOWED_UID, ALLOWED,
-                100, 4008, 0, ALLOWED, "detail", "description");
+                100, 392, 4008, "detail", "description", ALLOWED);
         FakeChain throwingSingle = new FakeChain(
                 owner,
                 ignored -> gate.interceptMemoryEntry(throwingEntry),
@@ -586,7 +591,7 @@ public final class ColorOs17AthenaSupportTest {
                         100, 100, 4008, 4008, "detail", "description", PROTECTED);
                 FakeChain entry = returning(
                         ORIGINAL, null, PID, UID, PROTECTED,
-                        100, 4008, 0, PROTECTED, "detail", "description");
+                        100, 392, 4008, "detail", "description", PROTECTED);
                 assertSame(ORIGINAL, gate.interceptMemoryShared(shared));
                 assertSame(ORIGINAL, gate.interceptMemoryEntry(entry));
                 assertEquals(1, shared.proceedCalls());
@@ -709,15 +714,15 @@ public final class ColorOs17AthenaSupportTest {
                 + "    public int E() { return code; }\n"
                 + "    public void setCode(int code) { this.code = code; }\n"
                 + "    public void h(int pid, int uid, String proc, int p3, int p4, int origCode, int effCode, String detail, String desc, String pkg) {}\n"
-                + "    public void i(int pid, int uid, String proc, int p3, int effCode, int p5, String pkg, String detail, String desc) {}\n"
+                + "    public void i(int pid, int uid, String proc, int adj, int origCode, int effCode, String detail, String desc, String pkg) {}\n"
                 + "    public void h(String decoy) {}\n"
                 + "    public static void h(int pid, int uid, String proc, int p3, int p4, int origCode, int effCode, String detail, String desc, String pkg, boolean decoy) {}\n"
                 + "    public static void h(Integer pid, int uid, String proc, int p3, int p4, int origCode, int effCode, String detail, String desc, String pkg) {}\n"
                 + "    public boolean h(int pid, int uid, String proc, int p3, int p4, int origCode, int effCode, String detail, String desc, CharSequence pkg) { return false; }\n"
                 + "    public void i(String decoy) {}\n"
-                + "    public static void i(int pid, int uid, String proc, int p3, int effCode, int p5, String pkg, String detail, String desc, boolean decoy) {}\n"
-                + "    public static void i(Integer pid, int uid, String proc, int p3, int effCode, int p5, String pkg, String detail, String desc) {}\n"
-                + "    private void i(int pid, int uid, String proc, int p3, int effCode, int p5, String pkg, CharSequence detail, String desc) {}\n"
+                + "    public static void i(int pid, int uid, String proc, int adj, int origCode, int effCode, String detail, String desc, String pkg, boolean decoy) {}\n"
+                + "    public static void i(Integer pid, int uid, String proc, int adj, int origCode, int effCode, String detail, String desc, String pkg) {}\n"
+                + "    private void i(int pid, int uid, String proc, int adj, int origCode, int effCode, String detail, CharSequence desc, String pkg) {}\n"
                 + "}\n";
     }
 
@@ -738,7 +743,7 @@ public final class ColorOs17AthenaSupportTest {
                 + "    public c(int code) { this.code = code; }\n"
                 + "    public int D() { return code; }\n"
                 + "    public void h(int pid, int uid, String proc, int p3, int p4, int origCode, int effCode, String detail, String desc, String pkg) {}\n"
-                + "    public void i(int pid, int uid, String proc, int p3, int effCode, int p5, String pkg, String detail, String desc) {}\n"
+                + "    public void i(int pid, int uid, String proc, int adj, int origCode, int effCode, String detail, String desc, String pkg) {}\n"
                 + "}\n";
     }
 

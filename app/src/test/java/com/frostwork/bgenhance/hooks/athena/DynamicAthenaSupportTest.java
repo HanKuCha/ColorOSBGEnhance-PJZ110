@@ -125,11 +125,16 @@ public final class DynamicAthenaSupportTest {
         assertNull(installer.hookerFor("q7.m3", "mg").intercept(memGroup));
         assertEquals(0, memGroup.proceedCalls());
 
-        // Shared executor blocks 4008 for protected app.
+        // Shared executor and 9-arg entry block memory guard codes for protected app.
         FakeChain sharedProtected = returning(
                 ORIGINAL, null, PID, UID, PROTECTED, 1, 2, 3, 4008, "reason", "caller", PROTECTED);
         assertNull(installer.hookerFor("z9.b0", "execKill").intercept(sharedProtected));
         assertEquals(0, sharedProtected.proceedCalls());
+
+        FakeChain entryProtected = returning(
+                ORIGINAL, null, PID, UID, PROTECTED, 100, 392, 4013, "detail", "desc", PROTECTED);
+        assertNull(installer.hookerFor("z9.b0", "entryKill").intercept(entryProtected));
+        assertEquals(0, entryProtected.proceedCalls());
 
         // 2. Disk cache hit skips DEX parsing completely (overwrite VDEX with zero bytes keeping
         //    same length and mtime so any DEX read would fail!).
