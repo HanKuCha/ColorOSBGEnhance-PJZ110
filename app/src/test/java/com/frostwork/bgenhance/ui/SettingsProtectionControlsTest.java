@@ -237,6 +237,48 @@ public final class SettingsProtectionControlsTest {
         activity.finish();
     }
 
+    @Test
+    public void featurePageSuppressesTransientConfigPendingNoticeDuringEditGraceWindow() {
+        Context context = RuntimeEnvironment.getApplication();
+        ModuleSettings.prefs(context).edit()
+                .putBoolean(ModuleSettings.KEY_MASTER_ENABLE, true)
+                .putBoolean(ModuleSettings.KEY_FAST_CAMERA_START, true)
+                .putInt(ModuleSettings.KEY_CONFIG_REVISION, 5)
+                .putLong(ModuleSettings.KEY_CONFIG_UPDATED_AT, System.currentTimeMillis())
+                .putString(ModuleSettings.KEY_ACTIVE_PRESET, ModuleSettings.PRESET_CUSTOM)
+                .commit();
+        Intent intent = new Intent(context, FeatureSettingsActivity.class)
+                .putExtra(FeatureSettingsActivity.EXTRA_GROUP, FeatureCatalog.GROUP_FAST_CLEAR);
+        FeatureSettingsActivity activity = Robolectric.buildActivity(
+                        FeatureSettingsActivity.class, intent)
+                .setup()
+                .get();
+        TextView notice = activity.findViewById(R.id.feature_effect_notice);
+        notice.setVisibility(View.GONE);
+
+        // Transient pending sync within grace window stays hidden to avoid layout jump.
+        activity.renderEffectNoticeMessage(R.string.effect_config_pending);
+        assertEquals(View.GONE, notice.getVisibility());
+
+        // Real hard errors are never suppressed during the grace window.
+        activity.renderEffectNoticeMessage(R.string.effect_config_error);
+        assertEquals(View.VISIBLE, notice.getVisibility());
+        assertEquals(activity.getString(R.string.effect_config_error),
+                notice.getText().toString());
+
+        // Once the grace window has elapsed, persistent pending sync is shown truthfully.
+        notice.setVisibility(View.GONE);
+        ModuleSettings.prefs(context).edit()
+                .putLong(ModuleSettings.KEY_CONFIG_UPDATED_AT,
+                        System.currentTimeMillis() - FeatureSettingsActivity.PENDING_NOTICE_GRACE_MS - 500L)
+                .commit();
+        activity.renderEffectNoticeMessage(R.string.effect_config_pending);
+        assertEquals(View.VISIBLE, notice.getVisibility());
+        assertEquals(activity.getString(R.string.effect_config_pending),
+                notice.getText().toString());
+        activity.finish();
+    }
+
     private static <T extends View> T findFirst(View view, Class<T> type) {
         if (type.isInstance(view)) return type.cast(view);
         if (view instanceof ViewGroup) {

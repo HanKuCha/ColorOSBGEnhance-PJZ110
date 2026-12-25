@@ -91,6 +91,33 @@ public final class HomeDiagnosticsViewModelTest {
         assertEquals(beforeClose, states.size());
     }
 
+    @Test
+    public void subsequentRefreshAfterContentDoesNotFlashLoadingState() {
+        Source first = new Source();
+        SwitchingSource source = new SwitchingSource(first);
+        List<HomeDiagnosticsViewModel.State> states = new ArrayList<>();
+        HomeDiagnosticsViewModel viewModel = new HomeDiagnosticsViewModel(source, Runnable::run);
+        viewModel.setListener(states::add);
+
+        viewModel.load();
+        assertEquals(1, states.size());
+        assertEquals(HomeDiagnosticsViewModel.Status.LOADING, states.get(0).status);
+
+        first.snapshot.complete(snapshot(5L, 2L, 0L));
+        assertEquals(2, states.size());
+        assertEquals(HomeDiagnosticsViewModel.Status.CONTENT, states.get(1).status);
+
+        Source second = new Source();
+        source.current = second;
+        viewModel.load();
+        assertEquals(2, states.size());
+
+        second.snapshot.complete(snapshot(6L, 3L, 0L));
+        assertEquals(3, states.size());
+        assertEquals(HomeDiagnosticsViewModel.Status.CONTENT, states.get(2).status);
+        assertEquals(6L, states.get(2).stats.observed);
+    }
+
     private static HomeDiagnosticsViewModel viewModel(
             Source source, List<HomeDiagnosticsViewModel.State> states) {
         HomeDiagnosticsViewModel viewModel =

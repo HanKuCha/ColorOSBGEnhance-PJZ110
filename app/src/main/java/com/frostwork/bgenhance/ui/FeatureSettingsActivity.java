@@ -1,6 +1,7 @@
 package com.frostwork.bgenhance.ui;
 
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -20,27 +21,36 @@ import java.util.Map;
 
 public final class FeatureSettingsActivity extends AppCompatActivity {
     public static final String EXTRA_GROUP = "group";
+    static final long PENDING_NOTICE_GRACE_MS = 2_500L;
+    private static final long SETTLED_REFRESH_DELAY_MS = 600L;
+
     private String group;
     private LinearLayout container;
     private TextView masterDisabledBanner;
     private TextView effectNotice;
     private boolean masterEnabled;
+    private boolean resumedOnce;
     private HookStatusViewModel hookStatusViewModel;
     private HookStatusViewModel.State hookStatus;
     private AlertDialog activeDialog;
+    private String lastRenderedLayoutKey;
+    private long lastLocalEditElapsedMs;
     private final Runnable settledHookRefresh = () -> {
         if (!isFinishing() && !isDestroyed() && hookStatusViewModel != null) {
             hookStatusViewModel.refresh();
+        }
+    };
+    private final Runnable pendingGraceExpiryRefresh = () -> {
+        if (!isFinishing() && !isDestroyed()) {
+            if (hookStatusViewModel != null) hookStatusViewModel.refresh();
+            updateEffectNotice(visibleSpecs());
         }
     };
     private final ModuleApplication.StateListener moduleStateListener = () ->
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 updateEffectNotice(visibleSpecs());
-                if (container != null) {
-                    container.removeCallbacks(settledHookRefresh);
-                    container.postDelayed(settledHookRefresh, 1_200L);
-                }
+                scheduleSettledHookRefresh(SETTLED_REFRESH_DELAY_MS);
             });
 
     @Override
@@ -63,9 +73,15 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
         hookStatusViewModel = HookStatusViewModel.create(this);
         hookStatusViewModel.setListener(state -> {
             hookStatus = state;
-            buildRows();
+            String nextKey = layoutSignature();
+            if (!nextKey.equals(lastRenderedLayoutKey)) {
+                buildRows();
+            } else {
+                updateEffectNotice(visibleSpecs());
+            }
         });
         buildRows();
+        hookStatusViewModel.refresh();
     }
 
     @Override
@@ -79,24 +95,28 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
         super.onResume();
         if (!ensureCustomMode()) return;
         ModuleSettings.notifyConfigChanged(this);
-        if (hookStatusViewModel != null) {
-            hookStatusViewModel.refresh();
-            hookStatus = hookStatusViewModel.state();
+        if (resumedOnce) {
+            if (hookStatusViewModel != null) {
+                hookStatusViewModel.refresh();
+                hookStatus = hookStatusViewModel.state();
+            }
+            buildRows();
+        } else {
+            resumedOnce = true;
         }
-        buildRows();
     }
 
     @Override
     protected void onStop() {
         ModuleApplication.removeStateListener(moduleStateListener);
-        if (container != null) container.removeCallbacks(settledHookRefresh);
+        cancelPendingCallbacks();
         super.onStop();
     }
 
     @Override
     protected void onDestroy() {
         ModuleApplication.removeStateListener(moduleStateListener);
-        if (container != null) container.removeCallbacks(settledHookRefresh);
+        cancelPendingCallbacks();
         dismissActiveDialog();
         if (hookStatusViewModel != null) hookStatusViewModel.close();
         super.onDestroy();
@@ -117,7 +137,23 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
             List<FeatureCatalog.FeatureSpec> section = sections.get(sectionIndex);
             addRiskSection(section, sectionIndex < sections.size() - 1);
         }
+        lastRenderedLayoutKey = layoutSignature();
         updateEffectNotice(specs);
+    }
+
+    private String layoutSignature() {
+        StringBuilder key = new StringBuilder();
+        key.append(ModuleSettings.getLocalBoolean(this, ModuleSettings.KEY_MASTER_ENABLE))
+                .append('|')
+                .append(ModuleSettings.getLocalBoolean(this, ModuleSettings.KEY_DRY_RUN));
+        for (FeatureCatalog.FeatureSpec spec : FeatureCatalog.forGroup(group)) {
+            boolean notApplicable = hookStatus != null
+                    && hookStatus.isNotApplicable(spec.hookTargetId);
+            boolean unsupported = isExplicitlyUnsupported(spec);
+            key.append('|').append(spec.featureId)
+                    .append(':').append(notApplicable ? 'N' : (unsupported ? 'U' : 'A'));
+        }
+        return key.toString();
     }
 
     private List<FeatureCatalog.FeatureSpec> visibleSpecs() {
@@ -244,6 +280,10 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
             return;
         }
         boolean saved = ModuleSettings.setBoolean(this, spec.prefKey, checked);
+        if (saved) {
+            lastLocalEditElapsedMs = SystemClock.elapsedRealtime();
+            scheduleSettledHookRefresh(SETTLED_REFRESH_DELAY_MS);
+        }
         boolean persisted = ModuleSettings.getLocalBoolean(this, spec.prefKey);
         if (row != null) {
             row.setCheckedSilently(persisted);
@@ -257,6 +297,44 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
         updateEffectNotice(visibleSpecs());
     }
 
+    private void scheduleSettledHookRefresh(long delayMs) {
+        if (container == null || isFinishing() || isDestroyed()) return;
+        container.removeCallbacks(settledHookRefresh);
+        container.postDelayed(settledHookRefresh, delayMs);
+    }
+
+    private void schedulePendingGraceExpiry(long delayMs) {
+        if (container == null || isFinishing() || isDestroyed()) return;
+        container.removeCallbacks(pendingGraceExpiryRefresh);
+        container.postDelayed(pendingGraceExpiryRefresh, Math.max(50L, delayMs));
+    }
+
+    private void cancelPendingCallbacks() {
+        if (container != null) {
+            container.removeCallbacks(settledHookRefresh);
+            container.removeCallbacks(pendingGraceExpiryRefresh);
+        }
+    }
+
+    private long remainingPendingGraceMs() {
+        long remaining = 0L;
+        if (lastLocalEditElapsedMs > 0L) {
+            long elapsed = SystemClock.elapsedRealtime() - lastLocalEditElapsedMs;
+            if (elapsed >= 0L && elapsed < PENDING_NOTICE_GRACE_MS) {
+                remaining = Math.max(remaining, PENDING_NOTICE_GRACE_MS - elapsed);
+            }
+        }
+        long updatedAt = ModuleSettings.prefs(this).getLong(
+                ModuleSettings.KEY_CONFIG_UPDATED_AT, 0L);
+        if (updatedAt > 0L) {
+            long wallAge = System.currentTimeMillis() - updatedAt;
+            if (wallAge >= 0L && wallAge < PENDING_NOTICE_GRACE_MS) {
+                remaining = Math.max(remaining, PENDING_NOTICE_GRACE_MS - wallAge);
+            }
+        }
+        return remaining;
+    }
+
     private void dismissActiveDialog() {
         if (activeDialog != null) {
             if (activeDialog.isShowing()) activeDialog.dismiss();
@@ -264,7 +342,7 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
         }
     }
 
-    private void updateEffectNotice(List<FeatureCatalog.FeatureSpec> specs) {
+    void updateEffectNotice(List<FeatureCatalog.FeatureSpec> specs) {
         if (effectNotice == null) return;
         List<FeatureCatalog.FeatureSpec> enabledSpecs = new ArrayList<>();
         if (masterEnabled && specs != null) {
@@ -281,7 +359,20 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
                 ModuleApplication.hasConfigSyncError(),
                 ModuleSettings.getConfigRevision(this),
                 enabledSpecs);
+        renderEffectNoticeMessage(message);
+    }
+
+    void renderEffectNoticeMessage(int message) {
+        if (effectNotice == null) return;
+        if (message == R.string.effect_config_pending) {
+            long graceRemaining = remainingPendingGraceMs();
+            if (graceRemaining > 0L && effectNotice.getVisibility() != View.VISIBLE) {
+                schedulePendingGraceExpiry(graceRemaining + 50L);
+                return;
+            }
+        }
         if (message == 0) {
+            if (container != null) container.removeCallbacks(pendingGraceExpiryRefresh);
             effectNotice.setVisibility(View.GONE);
             return;
         }

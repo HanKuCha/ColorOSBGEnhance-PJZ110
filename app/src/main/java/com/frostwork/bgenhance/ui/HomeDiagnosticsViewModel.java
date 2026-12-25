@@ -66,6 +66,7 @@ public final class HomeDiagnosticsViewModel implements AutoCloseable {
     private final Source source;
     private final Executor callbackExecutor;
     private int generation;
+    private boolean hasContent;
     private boolean closed;
     private Listener listener;
 
@@ -86,11 +87,15 @@ public final class HomeDiagnosticsViewModel implements AutoCloseable {
 
     public void load() {
         final int requestGeneration;
+        final boolean emitLoading;
         synchronized (this) {
             if (closed) return;
             requestGeneration = ++generation;
+            emitLoading = !hasContent;
         }
-        publish(requestGeneration, State.loading());
+        if (emitLoading) {
+            publish(requestGeneration, State.loading());
+        }
         CompletableFuture<DiagnosticsQuery.HomeDiagnosticsSnapshot> snapshot;
         try {
             snapshot = source.loadSnapshot();
@@ -130,6 +135,11 @@ public final class HomeDiagnosticsViewModel implements AutoCloseable {
                 Listener current;
                 synchronized (HomeDiagnosticsViewModel.this) {
                     if (closed || requestGeneration != generation) return;
+                    if (state.status == Status.CONTENT) {
+                        hasContent = true;
+                    } else if (state.status == Status.ERROR) {
+                        hasContent = false;
+                    }
                     current = listener;
                 }
                 if (current != null) current.onStateChanged(state);

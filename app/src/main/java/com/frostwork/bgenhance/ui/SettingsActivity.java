@@ -3,6 +3,7 @@ package com.frostwork.bgenhance.ui;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
 import android.widget.TextView;
 import androidx.appcompat.app.AlertDialog;
@@ -29,6 +30,9 @@ import java.util.Map;
 import java.util.Set;
 
 public final class SettingsActivity extends AppCompatActivity {
+    static final long PENDING_NOTICE_GRACE_MS = 2_500L;
+    private static final long SETTLED_REFRESH_DELAY_MS = 600L;
+
     private MaterialSwitch masterSwitch;
     private MaterialSwitch periodicSwitch;
     private MaterialSwitch oguardKillSwitch;
@@ -46,7 +50,14 @@ public final class SettingsActivity extends AppCompatActivity {
     private HomeDiagnosticsStatus lastHomeDiagnosticsStatus;
     private AlertDialog activeDialog;
     private boolean binding;
+    private boolean resumedOnce;
+    private long lastLocalEditElapsedMs;
     private final Runnable settledHomeRefresh = () -> {
+        if (!isFinishing() && !isDestroyed() && homeDiagnostics != null) {
+            homeDiagnostics.load();
+        }
+    };
+    private final Runnable pendingGraceExpiryRefresh = () -> {
         if (!isFinishing() && !isDestroyed() && homeDiagnostics != null) {
             homeDiagnostics.load();
         }
@@ -55,7 +66,12 @@ public final class SettingsActivity extends AppCompatActivity {
             () -> runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 refreshAll();
-                scheduleSettledRefresh();
+                if (lastHomeDiagnosticsStatus == null
+                        || lastHomeDiagnosticsStatus.activation
+                                != HomeDiagnosticsStatus.Activation.ACTIVE
+                        || !ModuleApplication.isConfigSynced(this)) {
+                    scheduleSettledRefresh();
+                }
             });
 
     @Override
@@ -100,7 +116,11 @@ public final class SettingsActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         ModuleSettings.notifyConfigChanged(this);
-        refreshAll();
+        if (resumedOnce) {
+            refreshAll();
+        } else {
+            resumedOnce = true;
+        }
     }
 
     private void bindViews() {
@@ -162,6 +182,7 @@ public final class SettingsActivity extends AppCompatActivity {
                         this,
                         ModuleSettings.KEY_ACTIVE_PRESET,
                         ModuleSettings.PRESET_CUSTOM);
+                if (saved) markLocalEdit();
                 refreshAll();
                 if (!saved) {
                     Snackbar.make(
@@ -205,6 +226,8 @@ public final class SettingsActivity extends AppCompatActivity {
         if (!saved) {
             Snackbar.make(findViewById(android.R.id.content), R.string.settings_save_failed,
                     Snackbar.LENGTH_LONG).show();
+        } else {
+            markLocalEdit();
         }
         refreshAll();
         scheduleSettledRefresh();
@@ -264,6 +287,7 @@ public final class SettingsActivity extends AppCompatActivity {
         boolean strong = ModuleSettings.PRESET_STRONG.equals(preset);
         Map<String, Boolean> values = presetValues(this, strong);
         boolean saved = ModuleSettings.setValues(this, values, preset);
+        if (saved) markLocalEdit();
         binding = false;
         refreshAll();
         scheduleSettledRefresh();
@@ -278,14 +302,46 @@ public final class SettingsActivity extends AppCompatActivity {
         return saved;
     }
 
+    private void markLocalEdit() {
+        lastLocalEditElapsedMs = SystemClock.elapsedRealtime();
+    }
+
     private void scheduleSettledRefresh() {
         if (statusTitle == null || isFinishing() || isDestroyed()) return;
         statusTitle.removeCallbacks(settledHomeRefresh);
-        statusTitle.postDelayed(settledHomeRefresh, 1_200L);
+        statusTitle.postDelayed(settledHomeRefresh, SETTLED_REFRESH_DELAY_MS);
+    }
+
+    private void schedulePendingGraceExpiry(long delayMs) {
+        if (statusTitle == null || isFinishing() || isDestroyed()) return;
+        statusTitle.removeCallbacks(pendingGraceExpiryRefresh);
+        statusTitle.postDelayed(pendingGraceExpiryRefresh, Math.max(50L, delayMs));
     }
 
     private void cancelSettledRefresh() {
-        if (statusTitle != null) statusTitle.removeCallbacks(settledHomeRefresh);
+        if (statusTitle != null) {
+            statusTitle.removeCallbacks(settledHomeRefresh);
+            statusTitle.removeCallbacks(pendingGraceExpiryRefresh);
+        }
+    }
+
+    private long remainingPendingGraceMs() {
+        long remaining = 0L;
+        if (lastLocalEditElapsedMs > 0L) {
+            long elapsed = SystemClock.elapsedRealtime() - lastLocalEditElapsedMs;
+            if (elapsed >= 0L && elapsed < PENDING_NOTICE_GRACE_MS) {
+                remaining = Math.max(remaining, PENDING_NOTICE_GRACE_MS - elapsed);
+            }
+        }
+        long updatedAt = ModuleSettings.prefs(this).getLong(
+                ModuleSettings.KEY_CONFIG_UPDATED_AT, 0L);
+        if (updatedAt > 0L) {
+            long wallAge = System.currentTimeMillis() - updatedAt;
+            if (wallAge >= 0L && wallAge < PENDING_NOTICE_GRACE_MS) {
+                remaining = Math.max(remaining, PENDING_NOTICE_GRACE_MS - wallAge);
+            }
+        }
+        return remaining;
     }
 
     private void dismissActiveDialog() {
@@ -344,14 +400,14 @@ public final class SettingsActivity extends AppCompatActivity {
     }
 
     void renderHomeDiagnostics(HomeDiagnosticsViewModel.State state) {
-        statusSummary.setVisibility(View.VISIBLE);
         if (state.status == HomeDiagnosticsViewModel.Status.LOADING) {
             statusTitle.setText(R.string.status_checking);
-            statusSummary.setText(R.string.status_checking_summary);
+            statusSummary.setVisibility(View.GONE);
             statsOverview.bindLoading(getString(R.string.home_stats_loading), true);
             effectNotice.setVisibility(View.GONE);
             return;
         }
+        statusSummary.setVisibility(View.VISIBLE);
         if (state.status == HomeDiagnosticsViewModel.Status.ERROR) {
             statusTitle.setText(R.string.status_unavailable);
             statusSummary.setText(R.string.status_unavailable_summary);
@@ -370,10 +426,28 @@ public final class SettingsActivity extends AppCompatActivity {
                 BuildConfig.VERSION_CODE,
                 enabledHookTargets(residency));
         applyHomeDiagnosticsStatus(status);
-        renderHeadline(status.headlineState(
-                ModuleApplication.isServiceConnected(),
-                ModuleApplication.isConfigSynced(this),
-                ModuleApplication.hasConfigSyncError()));
+        boolean serviceConnected = ModuleApplication.isServiceConnected();
+        boolean localConfigSynced = ModuleApplication.isConfigSynced(this);
+        boolean localConfigError = ModuleApplication.hasConfigSyncError();
+        HomeDiagnosticsStatus.HeadlineState headline = status.headlineState(
+                serviceConnected, localConfigSynced, localConfigError);
+        int noticeMessage = status.effectNotice(
+                serviceConnected, localConfigSynced, localConfigError);
+        long graceRemaining = remainingPendingGraceMs();
+        boolean suppressTransientPending = graceRemaining > 0L
+                && effectNotice.getVisibility() != View.VISIBLE
+                && isTransientPendingNotice(noticeMessage);
+        if (suppressTransientPending) {
+            if (headline == HomeDiagnosticsStatus.HeadlineState.SYNCING) {
+                headline = HomeDiagnosticsStatus.HeadlineState.ACTIVE;
+            }
+            noticeMessage = 0;
+            scheduleSettledRefresh();
+            schedulePendingGraceExpiry(graceRemaining + 50L);
+        } else if (noticeMessage == 0 && statusTitle != null) {
+            statusTitle.removeCallbacks(pendingGraceExpiryRefresh);
+        }
+        renderHeadline(headline);
         statsOverview.bind(
                 state.stats.observed,
                 state.stats.blocked,
@@ -381,7 +455,12 @@ public final class SettingsActivity extends AppCompatActivity {
                 getString(R.string.home_stats_action),
                 true,
                 state.stats.historyTruncated);
-        refreshEffectNotice(status);
+        renderEffectNoticeMessage(noticeMessage);
+    }
+
+    private static boolean isTransientPendingNotice(int messageRes) {
+        return messageRes == R.string.effect_config_pending
+                || messageRes == R.string.effect_identity_pending;
     }
 
     void renderHeadline(HomeDiagnosticsStatus.HeadlineState headline) {
@@ -426,11 +505,7 @@ public final class SettingsActivity extends AppCompatActivity {
                 getString(summaryRes)));
     }
 
-    private void refreshEffectNotice(HomeDiagnosticsStatus status) {
-        int message = status.effectNotice(
-                ModuleApplication.isServiceConnected(),
-                ModuleApplication.isConfigSynced(this),
-                ModuleApplication.hasConfigSyncError());
+    private void renderEffectNoticeMessage(int message) {
         if (message == 0) {
             effectNotice.setVisibility(View.GONE);
         } else {

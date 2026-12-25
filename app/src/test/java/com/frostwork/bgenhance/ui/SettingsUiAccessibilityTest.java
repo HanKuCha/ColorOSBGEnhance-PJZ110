@@ -252,6 +252,21 @@ public final class SettingsUiAccessibilityTest {
         activity.finish();
     }
 
+    @Test
+    public void loadingStatusKeepsSummaryHiddenToPreventHeaderHeightJump() {
+        SettingsActivity activity = Robolectric.buildActivity(SettingsActivity.class)
+                .setup()
+                .get();
+
+        activity.renderHomeDiagnostics(HomeDiagnosticsViewModel.State.loading());
+
+        assertEquals(activity.getString(R.string.status_checking),
+                ((TextView) activity.findViewById(R.id.text_module_status)).getText().toString());
+        assertEquals(View.GONE,
+                activity.findViewById(R.id.text_module_summary).getVisibility());
+        activity.finish();
+    }
+
     private static void assertCompleteSwitch(
             SettingsActivity activity,
             int rowId,

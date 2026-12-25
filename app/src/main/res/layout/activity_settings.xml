@@ -72,7 +72,7 @@
                                 android:id="@+id/text_module_status"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:text="@string/status_inactive"
+                                android:text="@string/status_checking"
                                 android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.SettingTitle" />
 
                             <TextView
@@ -80,7 +80,7 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="4dp"
-                                android:text="@string/status_inactive_summary"
+                                android:visibility="gone"
                                 android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.Summary" />
                         </LinearLayout>
                     </LinearLayout>
