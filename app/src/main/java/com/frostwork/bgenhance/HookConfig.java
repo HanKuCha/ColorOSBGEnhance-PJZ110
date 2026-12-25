@@ -16,6 +16,7 @@ import com.frostwork.bgenhance.residency.runtime.RuntimeConfigSnapshot;
 import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -40,6 +41,8 @@ public final class HookConfig {
     private static final AtomicBoolean SHUTDOWN = new AtomicBoolean();
     private static final AtomicBoolean RELOAD_ENQUEUED = new AtomicBoolean();
     private static final AtomicBoolean RELOAD_AGAIN = new AtomicBoolean();
+    private static final AtomicBoolean REMOTE_PREF_PUSH_OBSERVED = new AtomicBoolean();
+    private static final AtomicBoolean MIRROR_UNSUPPORTED = new AtomicBoolean();
     private static final Object RETRY_LOCK = new Object();
     private static volatile XposedModule sModule;
     private static volatile RemotePreferencesConnection sRemoteConnection;
@@ -50,8 +53,15 @@ public final class HookConfig {
     private static volatile String sProcessId = "unknown";
     private static final long INITIAL_RETRY_DELAY_MS = 2_000L;
     private static final long MAX_RETRY_DELAY_MS = 60_000L;
+    private static final long INITIAL_MIRROR_POLL_DELAY_MS = 1_000L;
+    private static final long TORN_MIRROR_RETRY_DELAY_MS = 250L;
+    private static final long MAX_MIRROR_POLL_DELAY_MS = 30_000L;
+    private static volatile long sMirrorPollBaseDelayMs = INITIAL_MIRROR_POLL_DELAY_MS;
     private static ScheduledFuture<?> sRetryFuture;
     private static long sRetryDelayMs = INITIAL_RETRY_DELAY_MS;
+    private static ScheduledFuture<?> sMirrorPollFuture;
+    private static long sMirrorPollDelayMs = INITIAL_MIRROR_POLL_DELAY_MS;
+    private static boolean sTornMirrorFastRetryPending;
 
     private static final SharedPreferences.OnSharedPreferenceChangeListener REMOTE_LISTENER =
             HookConfig::onRemotePreferenceChanged;
@@ -75,6 +85,12 @@ public final class HookConfig {
         }
         synchronized (RETRY_LOCK) {
             SHUTDOWN.set(false);
+            REMOTE_PREF_PUSH_OBSERVED.set(false);
+            MIRROR_UNSUPPORTED.set(false);
+            if (sMirrorPollFuture != null) sMirrorPollFuture.cancel(false);
+            sMirrorPollFuture = null;
+            sMirrorPollDelayMs = sMirrorPollBaseDelayMs;
+            sTornMirrorFastRetryPending = false;
             if (CONFIG_EXECUTOR == null || CONFIG_EXECUTOR.isShutdown()) {
                 CONFIG_EXECUTOR = createConfigExecutor();
             }
@@ -102,8 +118,14 @@ public final class HookConfig {
             if (sRetryFuture != null) sRetryFuture.cancel(false);
             sRetryFuture = null;
             sRetryDelayMs = INITIAL_RETRY_DELAY_MS;
+            if (sMirrorPollFuture != null) sMirrorPollFuture.cancel(false);
+            sMirrorPollFuture = null;
+            sMirrorPollDelayMs = sMirrorPollBaseDelayMs;
+            sTornMirrorFastRetryPending = false;
             executor = CONFIG_EXECUTOR;
         }
+        REMOTE_PREF_PUSH_OBSERVED.set(false);
+        MIRROR_UNSUPPORTED.set(false);
         RemotePreferencesConnection connection = sRemoteConnection;
         sRemoteConnection = null;
         if (connection != null) connection.disconnect();
@@ -135,8 +157,14 @@ public final class HookConfig {
             SHUTDOWN.set(false);
             RELOAD_ENQUEUED.set(false);
             RELOAD_AGAIN.set(false);
+            REMOTE_PREF_PUSH_OBSERVED.set(false);
+            MIRROR_UNSUPPORTED.set(false);
+            sMirrorPollBaseDelayMs = INITIAL_MIRROR_POLL_DELAY_MS;
             sRetryFuture = null;
             sRetryDelayMs = INITIAL_RETRY_DELAY_MS;
+            sMirrorPollFuture = null;
+            sMirrorPollDelayMs = INITIAL_MIRROR_POLL_DELAY_MS;
+            sTornMirrorFastRetryPending = false;
         }
         sPackageName = "";
         sProcessName = "";
@@ -218,9 +246,35 @@ public final class HookConfig {
         return STATE.get();
     }
 
+    static void setMirrorPollIntervalForTests(long intervalMs) {
+        long bounded = Math.max(1L, intervalMs);
+        synchronized (RETRY_LOCK) {
+            sMirrorPollBaseDelayMs = bounded;
+            sMirrorPollDelayMs = bounded;
+        }
+    }
+
+    static boolean isMirrorPollingScheduledForTests() {
+        synchronized (RETRY_LOCK) {
+            return sMirrorPollFuture != null && !sMirrorPollFuture.isDone();
+        }
+    }
+
+    static boolean isMirrorUnsupportedForTests() {
+        return MIRROR_UNSUPPORTED.get();
+    }
+
+    static boolean isRemotePrefPushObservedForTests() {
+        return REMOTE_PREF_PUSH_OBSERVED.get();
+    }
+
     private static void onRemotePreferenceChanged(
             SharedPreferences preferences, String key) {
         if (preferences == null || SHUTDOWN.get()) return;
+        if (key == null || ModuleSettings.KEY_RUNTIME_CONFIG_JSON.equals(key)) {
+            REMOTE_PREF_PUSH_OBSERVED.set(true);
+            cancelMirrorPoll();
+        }
         HookRuntimeConfigState state = STATE.get();
         if (key == null
                 || ModuleSettings.KEY_RUNTIME_CONFIG_JSON.equals(key)
@@ -262,6 +316,7 @@ public final class HookConfig {
                 } else {
                     scheduleRetry();
                 }
+                scheduleMirrorPollIfNeeded(sMirrorPollBaseDelayMs);
             }
         }
     }
@@ -297,11 +352,59 @@ public final class HookConfig {
 
     private static void reloadConfiguration() {
         long started = SystemClock.elapsedRealtime();
+        RuntimeConfigDocument preferredDocument = null;
+        String preferredSource = "";
+        Throwable preferencesError = null;
         try {
-            reloadSnapshot(ensureRemotePreferences(), started);
+            SharedPreferences preferences = ensureRemotePreferences();
+            if (preferences == null) {
+                preferencesError = new IllegalStateException("remote_preferences_unavailable");
+            } else if (preferences.contains(ModuleSettings.KEY_RUNTIME_CONFIG_JSON)) {
+                String encoded = preferences.getString(
+                        ModuleSettings.KEY_RUNTIME_CONFIG_JSON, null);
+                preferredDocument = RUNTIME_CONFIG_CODEC.decode(encoded);
+                preferredSource = "runtime_envelope";
+            } else {
+                preferredDocument = readLegacyDocument(preferences);
+                preferredSource = "legacy_preferences";
+            }
         } catch (Throwable t) {
-            markUnavailable(errorText(t), SystemClock.elapsedRealtime() - started);
+            preferencesError = t;
         }
+
+        if (SHUTDOWN.get()) return;
+
+        if (preferredDocument != null) {
+            RuntimeConfigDocument mirrorDocument =
+                    readNewerMirrorDocument(preferredDocument.revision());
+            if (SHUTDOWN.get()) return;
+            if (mirrorDocument != null) {
+                applyLoadedDocument(
+                        mirrorDocument,
+                        "remote_file_mirror",
+                        SystemClock.elapsedRealtime() - started);
+            } else {
+                applyLoadedDocument(
+                        preferredDocument,
+                        preferredSource,
+                        SystemClock.elapsedRealtime() - started);
+            }
+            return;
+        }
+
+        if (shouldPollRemoteMirror()) {
+            RuntimeConfigDocument mirrorDocument = readNewerMirrorDocument(-1L);
+            if (SHUTDOWN.get()) return;
+            if (mirrorDocument != null) {
+                applyLoadedDocument(
+                        mirrorDocument,
+                        "remote_file_mirror",
+                        SystemClock.elapsedRealtime() - started);
+                return;
+            }
+        }
+
+        markUnavailable(errorText(preferencesError), SystemClock.elapsedRealtime() - started);
     }
 
     private static SharedPreferences ensureRemotePreferences() {
@@ -310,35 +413,141 @@ public final class HookConfig {
         return connection.ensureConnected();
     }
 
-    private static void reloadSnapshot(SharedPreferences preferences, long started) {
+    private static void applyLoadedDocument(
+            RuntimeConfigDocument document, String source, long latencyMs) {
         if (SHUTDOWN.get()) return;
-        if (preferences == null) {
-            markUnavailable("remote_preferences_unavailable", 0L);
-            return;
-        }
-        try {
-            RuntimeConfigDocument document;
-            String source;
-            if (preferences.contains(ModuleSettings.KEY_RUNTIME_CONFIG_JSON)) {
-                String encoded = preferences.getString(
-                        ModuleSettings.KEY_RUNTIME_CONFIG_JSON, null);
-                document = RUNTIME_CONFIG_CODEC.decode(encoded);
-                source = "runtime_envelope";
-            } else {
-                document = readLegacyDocument(preferences);
-                source = "legacy_preferences";
+        HookRuntimeConfigState next = HookRuntimeConfigState.available(
+                document, source, SystemClock.elapsedRealtime());
+        STATE.set(next);
+        HookResidencyRuntime.updateConfig(next);
+        HookDiagnostics.reportConfig(diagnosticRevision(document.revision()), source,
+                ModuleApplication.REMOTE_CONFIG_GROUP, latencyMs, "");
+    }
+
+    private static boolean shouldPollRemoteMirror() {
+        return !SHUTDOWN.get()
+                && sModule != null
+                && BridgeContract.PROCESS_SYSTEM_SERVER.equals(sProcessId)
+                && !REMOTE_PREF_PUSH_OBSERVED.get()
+                && !MIRROR_UNSUPPORTED.get();
+    }
+
+    private static void scheduleMirrorPollIfNeeded(long delayMs) {
+        if (!shouldPollRemoteMirror()) return;
+        synchronized (RETRY_LOCK) {
+            if (!shouldPollRemoteMirror()
+                    || (sMirrorPollFuture != null && !sMirrorPollFuture.isDone())) {
+                return;
             }
-            if (SHUTDOWN.get()) return;
-            HookRuntimeConfigState next = HookRuntimeConfigState.available(
-                    document, source, SystemClock.elapsedRealtime());
-            STATE.set(next);
-            HookResidencyRuntime.updateConfig(next);
-            HookDiagnostics.reportConfig(diagnosticRevision(document.revision()), source,
-                    ModuleApplication.REMOTE_CONFIG_GROUP,
-                    SystemClock.elapsedRealtime() - started, "");
-        } catch (Throwable t) {
-            markUnavailable(errorText(t), SystemClock.elapsedRealtime() - started);
+            ScheduledExecutorService executor = CONFIG_EXECUTOR;
+            if (executor == null || executor.isShutdown()) return;
+            try {
+                sMirrorPollFuture = executor.schedule(() -> {
+                    synchronized (RETRY_LOCK) {
+                        sMirrorPollFuture = null;
+                    }
+                    pollRemoteMirror();
+                }, Math.max(1L, delayMs), TimeUnit.MILLISECONDS);
+            } catch (RejectedExecutionException ignored) {
+                sMirrorPollFuture = null;
+            }
         }
+    }
+
+    private static void cancelMirrorPoll() {
+        synchronized (RETRY_LOCK) {
+            if (sMirrorPollFuture != null) sMirrorPollFuture.cancel(false);
+            sMirrorPollFuture = null;
+            sMirrorPollDelayMs = sMirrorPollBaseDelayMs;
+            sTornMirrorFastRetryPending = false;
+        }
+    }
+
+    private static long nextMirrorPollBackoffDelay() {
+        synchronized (RETRY_LOCK) {
+            long delay = sMirrorPollDelayMs;
+            long maxDelay = Math.max(MAX_MIRROR_POLL_DELAY_MS, sMirrorPollBaseDelayMs);
+            sMirrorPollDelayMs = delay >= maxDelay / 2L ? maxDelay : delay * 2L;
+            return delay;
+        }
+    }
+
+    private static void resetMirrorPollBackoff() {
+        synchronized (RETRY_LOCK) {
+            sMirrorPollDelayMs = sMirrorPollBaseDelayMs;
+        }
+    }
+
+    private static void pollRemoteMirror() {
+        if (!shouldPollRemoteMirror()) return;
+        long started = SystemClock.elapsedRealtime();
+        long nextDelayMs = sMirrorPollBaseDelayMs;
+        try {
+            XposedModule module = sModule;
+            if (module == null || SHUTDOWN.get()) return;
+            RemoteConfigMirror.ReaderBackend backend =
+                    RemoteConfigMirror.ReaderBackend.forModule(module);
+            List<RemoteConfigMirror.Descriptor> candidates =
+                    RemoteConfigMirror.listCandidates(backend);
+            resetMirrorPollBackoff();
+            HookRuntimeConfigState current = STATE.get();
+            long baselineRevision = current.available() ? current.revision() : -1L;
+            boolean sawUnreadableNewerCandidate = false;
+            for (RemoteConfigMirror.Descriptor candidate : candidates) {
+                if (SHUTDOWN.get()) return;
+                if (candidate.revision <= baselineRevision) break;
+                RuntimeConfigDocument decoded = RemoteConfigMirror.readDocument(
+                        backend, candidate, RUNTIME_CONFIG_CODEC);
+                if (decoded != null) {
+                    applyLoadedDocument(
+                            decoded,
+                            "remote_file_mirror",
+                            SystemClock.elapsedRealtime() - started);
+                    sawUnreadableNewerCandidate = false;
+                    break;
+                }
+                sawUnreadableNewerCandidate = true;
+            }
+            if (sawUnreadableNewerCandidate) {
+                if (!sTornMirrorFastRetryPending) {
+                    sTornMirrorFastRetryPending = true;
+                    nextDelayMs = Math.min(TORN_MIRROR_RETRY_DELAY_MS, sMirrorPollBaseDelayMs);
+                }
+            } else {
+                sTornMirrorFastRetryPending = false;
+            }
+        } catch (UnsupportedOperationException unsupported) {
+            MIRROR_UNSUPPORTED.set(true);
+            cancelMirrorPoll();
+            return;
+        } catch (Throwable ignored) {
+            nextDelayMs = nextMirrorPollBackoffDelay();
+        }
+        scheduleMirrorPollIfNeeded(nextDelayMs);
+    }
+
+    private static RuntimeConfigDocument readNewerMirrorDocument(long baselineRevision) {
+        XposedModule module = sModule;
+        if (SHUTDOWN.get() || module == null || MIRROR_UNSUPPORTED.get()) return null;
+        try {
+            RemoteConfigMirror.ReaderBackend backend =
+                    RemoteConfigMirror.ReaderBackend.forModule(module);
+            List<RemoteConfigMirror.Descriptor> candidates =
+                    RemoteConfigMirror.listCandidates(backend);
+            for (RemoteConfigMirror.Descriptor candidate : candidates) {
+                if (SHUTDOWN.get()) return null;
+                if (candidate.revision <= baselineRevision) break;
+                RuntimeConfigDocument decoded = RemoteConfigMirror.readDocument(
+                        backend, candidate, RUNTIME_CONFIG_CODEC);
+                if (decoded != null) return decoded;
+            }
+        } catch (UnsupportedOperationException unsupported) {
+            MIRROR_UNSUPPORTED.set(true);
+            cancelMirrorPoll();
+        } catch (Throwable ignored) {
+            // Remote file mirror is an optional fallback; keep RemotePreferences authoritative.
+        }
+        return null;
     }
 
     private static void markUnavailable(String error, long latencyMs) {

@@ -44,6 +44,8 @@ public final class ModuleApplication extends Application
 
     private static volatile XposedService sService;
     private static long sServiceGeneration;
+    private static String sLastMirroredFile = "";
+    private static long sLastMirroredGeneration = -1L;
     private static volatile int sServiceApi = -1;
     private static volatile int sSyncedRevision = -1;
     private static volatile String sSyncError = "service_not_connected";
@@ -286,6 +288,7 @@ public final class ModuleApplication extends Application
                     || !encoded.equals(RUNTIME_CONFIG_CODEC.encode(verified))) {
                 throw new IllegalStateException("remote runtime configuration verification failed");
             }
+            mirrorConfigBestEffort(service, session.generation, document, encoded);
             synchronized (SERVICE_LOCK) {
                 if (!isCurrentServiceLocked(service, session.generation)) return;
                 sSyncedRevision = revision;
@@ -300,6 +303,42 @@ public final class ModuleApplication extends Application
             }
             notifyStateChanged();
             Log.w(ModuleSettings.TAG, "remote config sync failed", t);
+        }
+    }
+
+    private static void mirrorConfigBestEffort(
+            XposedService service,
+            long serviceGeneration,
+            RuntimeConfigDocument document,
+            String encoded) {
+        String previous = sLastMirroredGeneration == serviceGeneration
+                ? sLastMirroredFile : "";
+        String mirrored = publishMirrorBestEffort(
+                RemoteConfigMirror.WriterBackend.forService(service),
+                document,
+                encoded,
+                previous);
+        if (!mirrored.isEmpty()) {
+            sLastMirroredGeneration = serviceGeneration;
+            sLastMirroredFile = mirrored;
+        } else if (sLastMirroredGeneration == serviceGeneration) {
+            sLastMirroredFile = "";
+        }
+    }
+
+    static String publishMirrorBestEffort(
+            RemoteConfigMirror.WriterBackend backend,
+            RuntimeConfigDocument document,
+            String encoded,
+            String lastMirroredFile) {
+        try {
+            String expectedName = RemoteConfigMirror.fileNameFor(
+                    document.revision(), encoded);
+            if (expectedName.equals(lastMirroredFile)) return expectedName;
+            return RemoteConfigMirror.publish(backend, document, encoded);
+        } catch (Throwable t) {
+            Log.w(ModuleSettings.TAG, "remote config file mirror failed", t);
+            return "";
         }
     }
 
