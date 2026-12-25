@@ -15,6 +15,7 @@ public final class FeatureCatalog {
     private FeatureCatalog() {}
 
     public static final String GROUP_FAST_CLEAR = "fast_clear";
+    public static final String GROUP_SYSTEM_CLEAR = "system_clear";
     public static final String GROUP_MEMORY = "memory";
     public static final String GROUP_NIRVANA = "nirvana";
     public static final String GROUP_FREEZE = "freeze";
@@ -58,12 +59,15 @@ public final class FeatureCatalog {
             new FeatureSpec(FeatureIds.FAST_GAME_START, HookTargetIds.FAST_CLEAR_DISPATCH,
                     ModuleSettings.KEY_FAST_GAME_START, R.string.fast_game_start_title,
                     R.string.fast_game_start_summary, R.string.fast_game_start_detail, Risk.HIGH, false, false),
-            new FeatureSpec(FeatureIds.FAST_AI, HookTargetIds.FAST_CLEAR_DISPATCH,
-                    ModuleSettings.KEY_FAST_AI, R.string.fast_ai_title,
-                    R.string.fast_ai_summary, R.string.fast_ai_detail, Risk.HIGH, true, false),
             new FeatureSpec(FeatureIds.TOURNAMENT, HookTargetIds.TOURNAMENT,
                     ModuleSettings.KEY_TOURNAMENT, R.string.tournament_title,
                     R.string.tournament_summary, R.string.tournament_detail, Risk.HIGH, false, false),
+            new FeatureSpec(FeatureIds.FAST_AI, HookTargetIds.FAST_CLEAR_DISPATCH,
+                    ModuleSettings.KEY_FAST_AI, R.string.fast_ai_title,
+                    R.string.fast_ai_summary, R.string.fast_ai_detail, Risk.HIGH, true, false)
+    );
+
+    private static final List<FeatureSpec> SYSTEM_CLEAR = Arrays.asList(
             new FeatureSpec(FeatureIds.ATHENA_ONEKEY_BG, HookTargetIds.ATHENA_ONEKEY_BG,
                     ModuleSettings.KEY_ATHENA_ONEKEY_BG, R.string.athena_onekey_bg_title,
                     R.string.athena_onekey_bg_summary, R.string.athena_onekey_bg_detail,
@@ -106,20 +110,21 @@ public final class FeatureCatalog {
     );
 
     private static final List<FeatureSpec> FREEZE = Arrays.asList(
+            new FeatureSpec(FeatureIds.ANDROID_FREEZE, HookTargetIds.ANDROID_FREEZE,
+                    ModuleSettings.KEY_ANDROID_FREEZE, R.string.android_freeze_title,
+                    R.string.android_freeze_summary, R.string.android_freeze_detail,
+                    Risk.HIGH, false, false),
             new FeatureSpec(FeatureIds.HANS, HookTargetIds.HANS_FREEZE_DISPATCH,
                     ModuleSettings.KEY_HANS, R.string.hans_title,
                     R.string.hans_summary, R.string.hans_detail, Risk.VERY_HIGH, false, false),
             new FeatureSpec(FeatureIds.SUPER_FREEZE, HookTargetIds.HANS_FREEZE_DISPATCH,
                     ModuleSettings.KEY_SUPER_FREEZE, R.string.super_freeze_title,
-                    R.string.super_freeze_summary, R.string.super_freeze_detail, Risk.VERY_HIGH, true, false),
-            new FeatureSpec(FeatureIds.ANDROID_FREEZE, HookTargetIds.ANDROID_FREEZE,
-                    ModuleSettings.KEY_ANDROID_FREEZE, R.string.android_freeze_title,
-                    R.string.android_freeze_summary, R.string.android_freeze_detail,
-                    Risk.HIGH, false, false)
+                    R.string.super_freeze_summary, R.string.super_freeze_detail, Risk.VERY_HIGH, true, false)
     );
 
     public static List<FeatureSpec> forGroup(String group) {
         if (GROUP_FAST_CLEAR.equals(group)) return FAST_CLEAR;
+        if (GROUP_SYSTEM_CLEAR.equals(group)) return SYSTEM_CLEAR;
         if (GROUP_MEMORY.equals(group)) return MEMORY;
         if (GROUP_NIRVANA.equals(group)) return NIRVANA;
         if (GROUP_FREEZE.equals(group)) return FREEZE;
@@ -129,6 +134,7 @@ public final class FeatureCatalog {
     public static List<FeatureSpec> all() {
         List<FeatureSpec> specs = new ArrayList<>();
         specs.addAll(FAST_CLEAR);
+        specs.addAll(SYSTEM_CLEAR);
         specs.addAll(MEMORY);
         specs.addAll(NIRVANA);
         specs.addAll(FREEZE);
@@ -147,6 +153,7 @@ public final class FeatureCatalog {
 
     public static int titleForGroup(String group) {
         if (GROUP_FAST_CLEAR.equals(group)) return R.string.fast_clear_page_title;
+        if (GROUP_SYSTEM_CLEAR.equals(group)) return R.string.system_clear_page_title;
         if (GROUP_MEMORY.equals(group)) return R.string.memory_page_title;
         if (GROUP_NIRVANA.equals(group)) return R.string.nirvana_page_title;
         if (GROUP_FREEZE.equals(group)) return R.string.freeze_page_title;
@@ -155,6 +162,7 @@ public final class FeatureCatalog {
 
     public static int subtitleForGroup(String group) {
         if (GROUP_FAST_CLEAR.equals(group)) return R.string.fast_clear_page_subtitle;
+        if (GROUP_SYSTEM_CLEAR.equals(group)) return R.string.system_clear_page_subtitle;
         if (GROUP_MEMORY.equals(group)) return R.string.memory_page_subtitle;
         if (GROUP_NIRVANA.equals(group)) return R.string.nirvana_page_subtitle;
         if (GROUP_FREEZE.equals(group)) return R.string.freeze_page_subtitle;
@@ -162,7 +170,8 @@ public final class FeatureCatalog {
     }
 
     public static String groupForPrefKey(String key) {
-        for (String group : Arrays.asList(GROUP_FAST_CLEAR, GROUP_MEMORY, GROUP_NIRVANA, GROUP_FREEZE)) {
+        for (String group : Arrays.asList(
+                GROUP_FAST_CLEAR, GROUP_SYSTEM_CLEAR, GROUP_MEMORY, GROUP_NIRVANA, GROUP_FREEZE)) {
             for (FeatureSpec spec : forGroup(group)) if (spec.prefKey.equals(key)) return group;
         }
         return "";

@@ -15,6 +15,7 @@ import org.junit.Test;
 public final class FeatureCatalogIdentifierTest {
     private static final List<String> GROUPS = Arrays.asList(
             FeatureCatalog.GROUP_FAST_CLEAR,
+            FeatureCatalog.GROUP_SYSTEM_CLEAR,
             FeatureCatalog.GROUP_MEMORY,
             FeatureCatalog.GROUP_NIRVANA,
             FeatureCatalog.GROUP_FREEZE
@@ -42,8 +43,9 @@ public final class FeatureCatalogIdentifierTest {
                 HookTargetIds.FAST_CLEAR_DISPATCH,
                 HookTargetIds.FAST_CLEAR_DISPATCH,
                 HookTargetIds.FAST_CLEAR_DISPATCH,
-                HookTargetIds.FAST_CLEAR_DISPATCH,
                 HookTargetIds.TOURNAMENT,
+                HookTargetIds.FAST_CLEAR_DISPATCH);
+        assertGroupTargets(FeatureCatalog.GROUP_SYSTEM_CLEAR,
                 HookTargetIds.ATHENA_ONEKEY_BG,
                 HookTargetIds.ATHENA_DEEP_CLEAR,
                 HookTargetIds.ATHENA_AI_BATTERY_CLEAR,
@@ -56,15 +58,19 @@ public final class FeatureCatalogIdentifierTest {
                 HookTargetIds.OSENSE_PROCESS_KILL,
                 HookTargetIds.OSENSE_PROCESS_KILL);
         assertGroupTargets(FeatureCatalog.GROUP_FREEZE,
+                HookTargetIds.ANDROID_FREEZE,
                 HookTargetIds.HANS_FREEZE_DISPATCH,
-                HookTargetIds.HANS_FREEZE_DISPATCH,
-                HookTargetIds.ANDROID_FREEZE);
+                HookTargetIds.HANS_FREEZE_DISPATCH);
 
         List<FeatureCatalog.FeatureSpec> freeze =
                 FeatureCatalog.forGroup(FeatureCatalog.GROUP_FREEZE);
         assertFalse(freeze.get(0).diagnosticOnly);
         assertFalse(freeze.get(1).diagnosticOnly);
         assertFalse(freeze.get(2).diagnosticOnly);
+        assertEquals(FeatureCatalog.Risk.HIGH, freeze.get(0).risk);
+        assertEquals(FeatureCatalog.Risk.VERY_HIGH, freeze.get(1).risk);
+        assertEquals(FeatureCatalog.Risk.VERY_HIGH, freeze.get(2).risk);
+        assertTrue(freeze.get(2).experimental);
     }
 
     private static void assertGroupTargets(String group, String... expected) {

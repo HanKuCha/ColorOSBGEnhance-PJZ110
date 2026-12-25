@@ -13,6 +13,7 @@ import com.frostwork.bgenhance.R;
 
 /** Three-metric diagnostics summary shown on the home page. */
 public final class StatsOverviewView extends LinearLayout {
+    private final LinearLayout metricsRow;
     private final TextView observedCount;
     private final TextView blockedCount;
     private final TextView failOpenCount;
@@ -33,17 +34,27 @@ public final class StatsOverviewView extends LinearLayout {
         setOrientation(VERTICAL);
         setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
 
-        LinearLayout metrics = new LinearLayout(context);
-        metrics.setOrientation(HORIZONTAL);
-        metrics.setGravity(Gravity.CENTER_VERTICAL);
-        metrics.setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 14),
+        metricsRow = new LinearLayout(context);
+        metricsRow.setOrientation(HORIZONTAL);
+        metricsRow.setGravity(Gravity.CENTER_VERTICAL);
+        metricsRow.setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 12),
                 UiUtils.dp(context, 8), UiUtils.dp(context, 12));
-        observedCount = addMetric(metrics, R.string.stats_metric_observed, R.color.brand);
-        addVerticalDivider(metrics);
-        blockedCount = addMetric(metrics, R.string.stats_metric_blocked, R.color.error);
-        addVerticalDivider(metrics);
-        failOpenCount = addMetric(metrics, R.string.stats_metric_fail_open, R.color.warning);
-        addView(metrics, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        observedCount = addMetric(
+                metricsRow,
+                R.string.stats_metric_observed,
+                UiUtils.themeColor(context, com.google.android.material.R.attr.colorPrimary,
+                        R.color.brand));
+        addVerticalDivider(metricsRow);
+        blockedCount = addMetric(
+                metricsRow,
+                R.string.stats_metric_blocked,
+                context.getColor(R.color.status_success_text));
+        addVerticalDivider(metricsRow);
+        failOpenCount = addMetric(
+                metricsRow,
+                R.string.stats_metric_fail_open,
+                context.getColor(R.color.warning));
+        addView(metricsRow, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         historyNotice = new TextView(context);
         historyNotice.setText(R.string.diagnostics_history_truncated);
@@ -58,8 +69,8 @@ public final class StatsOverviewView extends LinearLayout {
         View divider = new View(context);
         divider.setBackgroundColor(context.getColor(R.color.divider));
         LayoutParams dividerParams = new LayoutParams(LayoutParams.MATCH_PARENT, UiUtils.dp(context, 1));
-        dividerParams.setMarginStart(UiUtils.dp(context, 20));
-        dividerParams.setMarginEnd(UiUtils.dp(context, 20));
+        dividerParams.setMarginStart(UiUtils.dp(context, 16));
+        dividerParams.setMarginEnd(UiUtils.dp(context, 16));
         addView(divider, dividerParams);
 
         LinearLayout hintRow = new LinearLayout(context);
@@ -77,7 +88,7 @@ public final class StatsOverviewView extends LinearLayout {
         chevron.setImageResource(R.drawable.ic_chevron_right);
         chevron.setContentDescription(null);
         chevron.setVisibility(View.GONE);
-        LayoutParams chevronParams = new LayoutParams(UiUtils.dp(context, 24), UiUtils.dp(context, 24));
+        LayoutParams chevronParams = new LayoutParams(UiUtils.dp(context, 22), UiUtils.dp(context, 22));
         chevronParams.setMarginStart(UiUtils.dp(context, 8));
         hintRow.addView(chevron, chevronParams);
         addView(hintRow, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
@@ -90,9 +101,15 @@ public final class StatsOverviewView extends LinearLayout {
 
     public void bind(long observed, long blocked, long failOpen, CharSequence hintText,
                      boolean actionable, boolean historyTruncated) {
-        observedCount.setText(String.valueOf(observed));
-        blockedCount.setText(String.valueOf(blocked));
-        failOpenCount.setText(String.valueOf(failOpen));
+        Context context = getContext();
+        observedCount.setText(UiUtils.formatCompactCount(context, observed));
+        blockedCount.setText(UiUtils.formatCompactCount(context, blocked));
+        failOpenCount.setText(UiUtils.formatCompactCount(context, failOpen));
+        metricsRow.setContentDescription(context.getString(
+                R.string.stats_metrics_accessibility,
+                UiUtils.formatGroupedCount(observed),
+                UiUtils.formatGroupedCount(blocked),
+                UiUtils.formatGroupedCount(failOpen)));
         historyNotice.setVisibility(historyTruncated ? View.VISIBLE : View.GONE);
         bindHint(hintText, actionable);
     }
@@ -113,6 +130,7 @@ public final class StatsOverviewView extends LinearLayout {
         observedCount.setText(value);
         blockedCount.setText(value);
         failOpenCount.setText(value);
+        metricsRow.setContentDescription(null);
     }
 
     private void bindHint(CharSequence hintText, boolean actionable) {
@@ -121,37 +139,40 @@ public final class StatsOverviewView extends LinearLayout {
         chevron.setVisibility(actionable ? View.VISIBLE : View.GONE);
     }
 
-    private TextView addMetric(LinearLayout parent, int labelRes, int colorRes) {
-        LinearLayout metric = new LinearLayout(getContext());
-        metric.setOrientation(VERTICAL);
-        metric.setGravity(Gravity.CENTER);
+    private TextView addMetric(LinearLayout parent, int labelRes, int colorValue) {
+        Context context = getContext();
+        LinearLayout cell = new LinearLayout(context);
+        cell.setOrientation(VERTICAL);
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 4),
+                UiUtils.dp(context, 6), UiUtils.dp(context, 4));
 
-        TextView count = new TextView(getContext());
-        count.setTextColor(getContext().getColor(colorRes));
-        count.setTextSize(22f);
-        count.setTypeface(count.getTypeface(), android.graphics.Typeface.BOLD);
+        TextView count = new TextView(context);
+        count.setText("-");
+        count.setTextColor(colorValue);
         count.setGravity(Gravity.CENTER);
-        count.setIncludeFontPadding(false);
-        count.setSingleLine(true);
+        count.setMaxLines(1);
+        count.setFontFeatureSettings("tnum");
+        count.setTypeface(count.getTypeface(), android.graphics.Typeface.BOLD);
+        count.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
         TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
-                count, 8, 22, 1, TypedValue.COMPLEX_UNIT_SP);
-        metric.addView(count, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+                count, 12, 21, 1, TypedValue.COMPLEX_UNIT_SP);
+        cell.addView(count, new LayoutParams(LayoutParams.MATCH_PARENT, UiUtils.dp(context, 30)));
 
-        TextView label = new TextView(getContext());
+        TextView label = new TextView(context);
         label.setText(labelRes);
-        label.setTextColor(getContext().getColor(R.color.item_summary));
-        label.setTextSize(12f);
         label.setGravity(Gravity.CENTER);
-        label.setIncludeFontPadding(false);
-        if (usesExpandedMetricLabels()) {
+        label.setTextAppearance(R.style.TextAppearance_ColorOSBgEnhance_Summary);
+        if (context.getResources().getConfiguration().fontScale >= 1.5f) {
             label.setMinLines(2);
             label.setMaxLines(2);
         }
-        LayoutParams labelParams = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        labelParams.topMargin = UiUtils.dp(getContext(), 5);
-        metric.addView(label, labelParams);
+        LayoutParams labelParams = new LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        labelParams.topMargin = UiUtils.dp(context, 3);
+        cell.addView(label, labelParams);
 
-        parent.addView(metric, new LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
+        parent.addView(cell, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
         return count;
     }
 
@@ -159,10 +180,6 @@ public final class StatsOverviewView extends LinearLayout {
         View divider = new View(getContext());
         divider.setBackgroundColor(getContext().getColor(R.color.divider));
         parent.addView(divider, new LayoutParams(UiUtils.dp(getContext(), 1),
-                LayoutParams.MATCH_PARENT));
-    }
-
-    private boolean usesExpandedMetricLabels() {
-        return getResources().getConfiguration().fontScale >= 1.5f;
+                UiUtils.dp(getContext(), 32)));
     }
 }

@@ -162,7 +162,8 @@ public final class SettingsProtectionControlsTest {
         assertFalse(((MaterialSwitch) activity.findViewById(R.id.switch_dry_run)).isEnabled());
         assertFalse(activity.findViewById(R.id.row_dry_run).isEnabled());
         for (int rowId : new int[] {
-                R.id.row_fast_clear, R.id.row_memory, R.id.row_nirvana, R.id.row_freeze
+                R.id.row_fast_clear, R.id.row_system_clear,
+                R.id.row_memory, R.id.row_nirvana, R.id.row_freeze
         }) {
             assertFalse(activity.findViewById(rowId).isEnabled());
         }
@@ -276,6 +277,28 @@ public final class SettingsProtectionControlsTest {
         assertEquals(View.VISIBLE, notice.getVisibility());
         assertEquals(activity.getString(R.string.effect_config_pending),
                 notice.getText().toString());
+        activity.finish();
+    }
+
+    @Test
+    public void corruptedResidencyJsonDoesNotCrashHomeDiagnosticsRender() {
+        Context context = RuntimeEnvironment.getApplication();
+        ModuleSettings.prefs(context).edit()
+                .putString(ModuleSettings.KEY_RESIDENCY_POLICY_JSON, "{corrupted-json")
+                .commit();
+        SettingsActivity activity = Robolectric.buildActivity(SettingsActivity.class)
+                .setup()
+                .get();
+        HomeDiagnosticsViewModel.State state = HomeDiagnosticsViewModel.State.content(
+                com.frostwork.bgenhance.diagnostics.RecentBehaviorStats.fromAggregateRows(
+                        java.util.Collections.emptyList(), false),
+                new com.frostwork.bgenhance.diagnostics.DiagnosticsQuery.HookStatePage(
+                        java.util.Collections.emptyList(), ""));
+
+        activity.renderHomeDiagnostics(state);
+
+        assertEquals(activity.getString(R.string.residency_home_unavailable),
+                ((TextView) activity.findViewById(R.id.status_residency)).getText().toString());
         activity.finish();
     }
 

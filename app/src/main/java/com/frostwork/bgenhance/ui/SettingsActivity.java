@@ -5,24 +5,29 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.TextView;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.transition.AutoTransition;
+import androidx.transition.TransitionManager;
 import com.frostwork.bgenhance.BuildConfig;
 import com.frostwork.bgenhance.HookTargetIds;
 import com.frostwork.bgenhance.ModuleApplication;
 import com.frostwork.bgenhance.ModuleSettings;
 import com.frostwork.bgenhance.R;
-import com.frostwork.bgenhance.ui.residency.ResidencyAppsActivity;
-import com.frostwork.bgenhance.ui.residency.ResidencyRuleStore;
 import com.frostwork.bgenhance.residency.model.ResidencyPolicyDocument;
 import com.frostwork.bgenhance.residency.runtime.ResidencyHookRequirements;
+import com.frostwork.bgenhance.ui.residency.ResidencyAppsActivity;
+import com.frostwork.bgenhance.ui.residency.ResidencyRuleStore;
 import com.google.android.material.button.MaterialButtonToggleGroup;
+import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.snackbar.Snackbar;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -39,12 +44,16 @@ public final class SettingsActivity extends AppCompatActivity {
     private MaterialSwitch oguardStopSwitch;
     private MaterialSwitch dryRunSwitch;
     private MaterialButtonToggleGroup presetGroup;
+    private TextView presetSummary;
+    private MaterialCardView heroCard;
+    private ImageView statusIcon;
     private TextView statusTitle;
     private TextView statusSummary;
     private TextView dryRunBanner;
     private TextView masterDisabledBanner;
     private TextView effectNotice;
     private View customAdvancedSection;
+    private ViewGroup settingsContent;
     private StatsOverviewView statsOverview;
     private HomeDiagnosticsViewModel homeDiagnostics;
     private HomeDiagnosticsStatus lastHomeDiagnosticsStatus;
@@ -79,6 +88,7 @@ public final class SettingsActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_settings);
         UiUtils.applyWindowStyle(this);
+        UiUtils.applyEdgeToEdge(this, null, findViewById(R.id.settings_scroll), null);
         ModuleSettings.ensureDefaults(this);
         bindViews();
         homeDiagnostics = new HomeDiagnosticsViewModel(
@@ -115,7 +125,9 @@ public final class SettingsActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        ModuleSettings.notifyConfigChanged(this);
+        if (!ModuleApplication.isConfigSynced(this)) {
+            ModuleSettings.notifyConfigChanged(this);
+        }
         if (resumedOnce) {
             refreshAll();
         } else {
@@ -124,6 +136,9 @@ public final class SettingsActivity extends AppCompatActivity {
     }
 
     private void bindViews() {
+        settingsContent = findViewById(R.id.settings_content);
+        heroCard = findViewById(R.id.card_hero_status);
+        statusIcon = findViewById(R.id.icon_module_status);
         masterSwitch = findViewById(R.id.switch_master);
         periodicSwitch = findViewById(R.id.switch_periodic);
         oguardKillSwitch = findViewById(R.id.switch_oguard_kill);
@@ -137,6 +152,7 @@ public final class SettingsActivity extends AppCompatActivity {
                 oguardStopSwitch, R.string.oguard_stop_title, R.string.oguard_stop_summary);
         setSwitchAccessibility(dryRunSwitch, R.string.dry_run_title, R.string.dry_run_summary);
         presetGroup = findViewById(R.id.preset_group);
+        presetSummary = findViewById(R.id.text_preset_summary);
         statusTitle = findViewById(R.id.text_module_status);
         statusSummary = findViewById(R.id.text_module_summary);
         dryRunBanner = findViewById(R.id.banner_dry_run);
@@ -144,20 +160,40 @@ public final class SettingsActivity extends AppCompatActivity {
         effectNotice = findViewById(R.id.text_effect_notice);
         customAdvancedSection = findViewById(R.id.custom_advanced_section);
         statsOverview = findViewById(R.id.home_stats_overview);
-        HomeResponsiveRows.adaptResidencyRow(
-                findViewById(R.id.row_residency),
-                getResources().getConfiguration().fontScale);
+
+        float fontScale = getResources().getConfiguration().fontScale;
+        HomeResponsiveRows.adaptResidencyRow(findViewById(R.id.row_residency), fontScale);
+        HomeResponsiveRows.adaptNavigationRow(
+                findViewById(R.id.row_fast_clear),
+                R.id.text_container_fast_clear, R.id.status_fast_clear, fontScale);
+        HomeResponsiveRows.adaptNavigationRow(
+                findViewById(R.id.row_system_clear),
+                R.id.text_container_system_clear, R.id.status_system_clear, fontScale);
+        HomeResponsiveRows.adaptNavigationRow(
+                findViewById(R.id.row_memory),
+                R.id.text_container_memory, R.id.status_memory, fontScale);
+        HomeResponsiveRows.adaptNavigationRow(
+                findViewById(R.id.row_nirvana),
+                R.id.text_container_nirvana, R.id.status_nirvana, fontScale);
+        HomeResponsiveRows.adaptNavigationRow(
+                findViewById(R.id.row_freeze),
+                R.id.text_container_freeze, R.id.status_freeze, fontScale);
     }
 
     private void bindListeners() {
         findViewById(R.id.row_master).setOnClickListener(v -> masterSwitch.toggle());
-        findViewById(R.id.row_periodic).setOnClickListener(v -> { if (periodicSwitch.isEnabled()) periodicSwitch.toggle(); });
-        findViewById(R.id.row_oguard_kill).setOnClickListener(v -> { if (oguardKillSwitch.isEnabled()) oguardKillSwitch.toggle(); });
-        findViewById(R.id.row_oguard_stop).setOnClickListener(v -> { if (oguardStopSwitch.isEnabled()) oguardStopSwitch.toggle(); });
-        findViewById(R.id.row_dry_run).setOnClickListener(
-                v -> {
-                    if (dryRunSwitch.isEnabled()) dryRunSwitch.toggle();
-                });
+        findViewById(R.id.row_periodic).setOnClickListener(v -> {
+            if (periodicSwitch.isEnabled()) periodicSwitch.toggle();
+        });
+        findViewById(R.id.row_oguard_kill).setOnClickListener(v -> {
+            if (oguardKillSwitch.isEnabled()) oguardKillSwitch.toggle();
+        });
+        findViewById(R.id.row_oguard_stop).setOnClickListener(v -> {
+            if (oguardStopSwitch.isEnabled()) oguardStopSwitch.toggle();
+        });
+        findViewById(R.id.row_dry_run).setOnClickListener(v -> {
+            if (dryRunSwitch.isEnabled()) dryRunSwitch.toggle();
+        });
 
         masterSwitch.setOnCheckedChangeListener((button, checked) ->
                 persistBoolean(ModuleSettings.KEY_MASTER_ENABLE, checked, false));
@@ -176,13 +212,13 @@ public final class SettingsActivity extends AppCompatActivity {
                 requestPreset(ModuleSettings.PRESET_BALANCED);
             } else if (checkedId == R.id.button_preset_strong) {
                 requestPreset(ModuleSettings.PRESET_STRONG);
-            }
-            else if (checkedId == R.id.button_preset_custom) {
+            } else if (checkedId == R.id.button_preset_custom) {
                 boolean saved = ModuleSettings.setString(
                         this,
                         ModuleSettings.KEY_ACTIVE_PRESET,
                         ModuleSettings.PRESET_CUSTOM);
                 if (saved) markLocalEdit();
+                animateLayoutChange();
                 refreshAll();
                 if (!saved) {
                     Snackbar.make(
@@ -194,6 +230,7 @@ public final class SettingsActivity extends AppCompatActivity {
         });
 
         bindNavigation(R.id.row_fast_clear, FeatureCatalog.GROUP_FAST_CLEAR);
+        bindNavigation(R.id.row_system_clear, FeatureCatalog.GROUP_SYSTEM_CLEAR);
         bindNavigation(R.id.row_memory, FeatureCatalog.GROUP_MEMORY);
         bindNavigation(R.id.row_nirvana, FeatureCatalog.GROUP_NIRVANA);
         bindNavigation(R.id.row_freeze, FeatureCatalog.GROUP_FREEZE);
@@ -214,6 +251,10 @@ public final class SettingsActivity extends AppCompatActivity {
 
     private void persistBoolean(String key, boolean checked, boolean customPreset) {
         if (binding) return;
+        String previousPreset = ModuleSettings.getLocalString(
+                this, ModuleSettings.KEY_ACTIVE_PRESET, ModuleSettings.PRESET_BALANCED);
+        boolean switchedToCustom = customPreset
+                && !ModuleSettings.PRESET_CUSTOM.equals(previousPreset);
         boolean saved;
         if (customPreset) {
             Map<String, Boolean> values = new LinkedHashMap<>();
@@ -228,6 +269,11 @@ public final class SettingsActivity extends AppCompatActivity {
                     Snackbar.LENGTH_LONG).show();
         } else {
             markLocalEdit();
+            if (switchedToCustom) {
+                animateLayoutChange();
+                Snackbar.make(findViewById(android.R.id.content),
+                        R.string.preset_switched_custom, Snackbar.LENGTH_SHORT).show();
+            }
         }
         refreshAll();
         scheduleSettledRefresh();
@@ -283,23 +329,62 @@ public final class SettingsActivity extends AppCompatActivity {
     }
 
     private boolean applyPreset(String preset) {
+        String previousPreset = ModuleSettings.getLocalString(
+                this, ModuleSettings.KEY_ACTIVE_PRESET, ModuleSettings.PRESET_BALANCED);
+        Map<String, Boolean> previousValues = snapshotAllBooleanSettings();
+
         binding = true;
         boolean strong = ModuleSettings.PRESET_STRONG.equals(preset);
         Map<String, Boolean> values = presetValues(this, strong);
         boolean saved = ModuleSettings.setValues(this, values, preset);
         if (saved) markLocalEdit();
         binding = false;
+        animateLayoutChange();
         refreshAll();
         scheduleSettledRefresh();
         int message = saved ? R.string.preset_applied : R.string.settings_save_failed;
         String text = saved
-                ? getString(message, getString(strong ? R.string.preset_strong : R.string.preset_balanced))
+                ? getString(message, getString(strong
+                        ? R.string.preset_strong : R.string.preset_balanced))
                 : getString(message);
-        Snackbar.make(
+        Snackbar snackbar = Snackbar.make(
                 findViewById(android.R.id.content),
                 text,
-                saved ? Snackbar.LENGTH_SHORT : Snackbar.LENGTH_LONG).show();
+                saved ? Snackbar.LENGTH_LONG : Snackbar.LENGTH_LONG);
+        if (saved && (!previousPreset.equals(preset) || !previousValues.equals(values))) {
+            snackbar.setAction(R.string.undo, view -> restoreSnapshot(
+                    previousValues, previousPreset));
+        }
+        snackbar.show();
         return saved;
+    }
+
+    private Map<String, Boolean> snapshotAllBooleanSettings() {
+        Map<String, Boolean> snapshot = new LinkedHashMap<>();
+        for (String key : ModuleSettings.defaults().keySet()) {
+            snapshot.put(key, ModuleSettings.getLocalBoolean(this, key));
+        }
+        return snapshot;
+    }
+
+    private void restoreSnapshot(Map<String, Boolean> values, String preset) {
+        if (isFinishing() || isDestroyed()) return;
+        boolean restored = ModuleSettings.setValues(this, values, preset);
+        if (restored) markLocalEdit();
+        animateLayoutChange();
+        refreshAll();
+        scheduleSettledRefresh();
+        Snackbar.make(
+                findViewById(android.R.id.content),
+                restored ? R.string.preset_undone : R.string.settings_save_failed,
+                Snackbar.LENGTH_SHORT).show();
+    }
+
+    private void animateLayoutChange() {
+        if (settingsContent == null || !settingsContent.isLaidOut()) return;
+        AutoTransition transition = new AutoTransition();
+        transition.setDuration(180L);
+        TransitionManager.beginDelayedTransition(settingsContent, transition);
     }
 
     private void markLocalEdit() {
@@ -325,7 +410,7 @@ public final class SettingsActivity extends AppCompatActivity {
         }
     }
 
-    private long remainingPendingGraceMs() {
+    private long remainingPendingGraceMs(int messageRes) {
         long remaining = 0L;
         if (lastLocalEditElapsedMs > 0L) {
             long elapsed = SystemClock.elapsedRealtime() - lastLocalEditElapsedMs;
@@ -339,6 +424,12 @@ public final class SettingsActivity extends AppCompatActivity {
             long wallAge = System.currentTimeMillis() - updatedAt;
             if (wallAge >= 0L && wallAge < PENDING_NOTICE_GRACE_MS) {
                 remaining = Math.max(remaining, PENDING_NOTICE_GRACE_MS - wallAge);
+            }
+        }
+        if (messageRes == R.string.effect_config_service_waiting) {
+            long processAge = ModuleApplication.processElapsedMillis();
+            if (processAge >= 0L && processAge < PENDING_NOTICE_GRACE_MS) {
+                remaining = Math.max(remaining, PENDING_NOTICE_GRACE_MS - processAge);
             }
         }
         return remaining;
@@ -380,9 +471,16 @@ public final class SettingsActivity extends AppCompatActivity {
         dryRunSwitch.setChecked(ModuleSettings.getLocalBoolean(this, ModuleSettings.KEY_DRY_RUN));
         String preset = ModuleSettings.getLocalString(
                 this, ModuleSettings.KEY_ACTIVE_PRESET, ModuleSettings.PRESET_BALANCED);
-        if (ModuleSettings.PRESET_STRONG.equals(preset)) presetGroup.check(R.id.button_preset_strong);
-        else if (ModuleSettings.PRESET_CUSTOM.equals(preset)) presetGroup.check(R.id.button_preset_custom);
-        else presetGroup.check(R.id.button_preset_balanced);
+        if (ModuleSettings.PRESET_STRONG.equals(preset)) {
+            presetGroup.check(R.id.button_preset_strong);
+            presetSummary.setText(R.string.preset_summary_strong);
+        } else if (ModuleSettings.PRESET_CUSTOM.equals(preset)) {
+            presetGroup.check(R.id.button_preset_custom);
+            presetSummary.setText(R.string.preset_summary_custom);
+        } else {
+            presetGroup.check(R.id.button_preset_balanced);
+            presetSummary.setText(R.string.preset_summary_balanced);
+        }
         binding = false;
 
         boolean custom = ModuleSettings.PRESET_CUSTOM.equals(preset);
@@ -403,6 +501,7 @@ public final class SettingsActivity extends AppCompatActivity {
         if (state.status == HomeDiagnosticsViewModel.Status.LOADING) {
             statusTitle.setText(R.string.status_checking);
             statusSummary.setVisibility(View.GONE);
+            applyHeroTone(HeroTone.NEUTRAL);
             statsOverview.bindLoading(getString(R.string.home_stats_loading), true);
             effectNotice.setVisibility(View.GONE);
             return;
@@ -411,13 +510,14 @@ public final class SettingsActivity extends AppCompatActivity {
         if (state.status == HomeDiagnosticsViewModel.Status.ERROR) {
             statusTitle.setText(R.string.status_unavailable);
             statusSummary.setText(R.string.status_unavailable_summary);
+            applyHeroTone(HeroTone.ERROR);
             statsOverview.bindUnavailable(getString(R.string.home_stats_unavailable), true);
-            showEffectWarning(R.string.effect_runtime_unavailable);
+            renderEffectNoticeMessage(R.string.effect_runtime_unavailable);
             return;
         }
 
         int localRevision = ModuleSettings.getConfigRevision(this);
-        ResidencyPolicyDocument residency = ModuleSettings.getResidencyPolicy(this);
+        ResidencyPolicyDocument residency = safeResidencyPolicy();
         HomeDiagnosticsStatus status = HomeDiagnosticsStatus.evaluate(
                 state.hookStates.items,
                 ModuleApplication.diagnosticsBootId(),
@@ -433,7 +533,7 @@ public final class SettingsActivity extends AppCompatActivity {
                 serviceConnected, localConfigSynced, localConfigError);
         int noticeMessage = status.effectNotice(
                 serviceConnected, localConfigSynced, localConfigError);
-        long graceRemaining = remainingPendingGraceMs();
+        long graceRemaining = remainingPendingGraceMs(noticeMessage);
         boolean suppressTransientPending = graceRemaining > 0L
                 && effectNotice.getVisibility() != View.VISIBLE
                 && isTransientPendingNotice(noticeMessage);
@@ -447,6 +547,11 @@ public final class SettingsActivity extends AppCompatActivity {
         } else if (noticeMessage == 0 && statusTitle != null) {
             statusTitle.removeCallbacks(pendingGraceExpiryRefresh);
         }
+        if ((headline == HomeDiagnosticsStatus.HeadlineState.RESTART_REQUIRED
+                || headline == HomeDiagnosticsStatus.HeadlineState.INACTIVE)
+                && noticeMessage == R.string.effect_restart_required) {
+            noticeMessage = 0;
+        }
         renderHeadline(headline);
         statsOverview.bind(
                 state.stats.observed,
@@ -458,28 +563,94 @@ public final class SettingsActivity extends AppCompatActivity {
         renderEffectNoticeMessage(noticeMessage);
     }
 
+    private ResidencyPolicyDocument safeResidencyPolicy() {
+        try {
+            return ModuleSettings.getResidencyPolicy(this);
+        } catch (RuntimeException ignored) {
+            return ResidencyPolicyDocument.empty();
+        }
+    }
+
     private static boolean isTransientPendingNotice(int messageRes) {
         return messageRes == R.string.effect_config_pending
-                || messageRes == R.string.effect_identity_pending;
+                || messageRes == R.string.effect_identity_pending
+                || messageRes == R.string.effect_config_service_waiting;
+    }
+
+    private enum HeroTone { ACTIVE, SYNCING, WARNING, ERROR, PAUSED, NEUTRAL }
+
+    private void applyHeroTone(HeroTone tone) {
+        if (heroCard == null || statusIcon == null) return;
+        int bgColor;
+        int strokeColor;
+        int iconRes;
+        switch (tone) {
+            case ACTIVE:
+                bgColor = getColor(R.color.hero_running_bg);
+                strokeColor = getColor(R.color.hero_running_stroke);
+                iconRes = R.drawable.ic_shield;
+                break;
+            case SYNCING:
+                bgColor = getColor(R.color.hero_syncing_bg);
+                strokeColor = getColor(R.color.hero_syncing_stroke);
+                iconRes = R.drawable.ic_shield;
+                break;
+            case WARNING:
+                bgColor = getColor(R.color.hero_warning_bg);
+                strokeColor = getColor(R.color.hero_warning_stroke);
+                iconRes = R.drawable.ic_shield_warning;
+                break;
+            case ERROR:
+                bgColor = getColor(R.color.hero_error_bg);
+                strokeColor = getColor(R.color.hero_error_stroke);
+                iconRes = R.drawable.ic_shield_error;
+                break;
+            case PAUSED:
+                bgColor = getColor(R.color.hero_paused_bg);
+                strokeColor = getColor(R.color.hero_paused_stroke);
+                iconRes = R.drawable.ic_shield_paused;
+                break;
+            case NEUTRAL:
+            default:
+                bgColor = getColor(R.color.card_bg);
+                strokeColor = getColor(R.color.card_stroke);
+                iconRes = R.drawable.ic_shield;
+                break;
+        }
+        heroCard.setCardBackgroundColor(bgColor);
+        heroCard.setStrokeColor(strokeColor);
+        statusIcon.setImageResource(iconRes);
     }
 
     void renderHeadline(HomeDiagnosticsStatus.HeadlineState headline) {
         statusSummary.setVisibility(View.VISIBLE);
+        boolean master = masterSwitch != null && masterSwitch.isChecked();
         if (headline == HomeDiagnosticsStatus.HeadlineState.ACTIVE) {
-            statusTitle.setText(R.string.status_active);
-            statusSummary.setVisibility(View.GONE);
+            if (!master) {
+                statusTitle.setText(R.string.status_paused);
+                statusSummary.setText(R.string.status_paused_summary);
+                applyHeroTone(HeroTone.PAUSED);
+            } else {
+                statusTitle.setText(R.string.status_active);
+                statusSummary.setVisibility(View.GONE);
+                applyHeroTone(HeroTone.ACTIVE);
+            }
         } else if (headline == HomeDiagnosticsStatus.HeadlineState.SYNCING) {
             statusTitle.setText(R.string.status_syncing);
             statusSummary.setText(R.string.status_syncing_summary);
+            applyHeroTone(HeroTone.SYNCING);
         } else if (headline == HomeDiagnosticsStatus.HeadlineState.RESTART_REQUIRED) {
             statusTitle.setText(R.string.status_restart_required);
             statusSummary.setText(R.string.status_restart_required_summary);
+            applyHeroTone(HeroTone.WARNING);
         } else if (headline == HomeDiagnosticsStatus.HeadlineState.PARTIAL) {
             statusTitle.setText(R.string.status_partial);
             statusSummary.setText(R.string.status_partial_summary);
+            applyHeroTone(HeroTone.WARNING);
         } else {
             statusTitle.setText(R.string.status_inactive);
             statusSummary.setText(R.string.status_inactive_summary);
+            applyHeroTone(HeroTone.ERROR);
         }
     }
 
@@ -488,12 +659,15 @@ public final class SettingsActivity extends AppCompatActivity {
         if (activation == HomeDiagnosticsStatus.Activation.ACTIVE) {
             statusTitle.setText(R.string.status_active);
             statusSummary.setVisibility(View.GONE);
+            applyHeroTone(HeroTone.ACTIVE);
         } else if (activation == HomeDiagnosticsStatus.Activation.PARTIAL) {
             statusTitle.setText(R.string.status_partial);
             statusSummary.setText(R.string.status_partial_summary);
+            applyHeroTone(HeroTone.WARNING);
         } else {
             statusTitle.setText(R.string.status_inactive);
             statusSummary.setText(R.string.status_inactive_summary);
+            applyHeroTone(HeroTone.ERROR);
         }
     }
 
@@ -508,8 +682,19 @@ public final class SettingsActivity extends AppCompatActivity {
     private void renderEffectNoticeMessage(int message) {
         if (message == 0) {
             effectNotice.setVisibility(View.GONE);
+            return;
+        }
+        effectNotice.setVisibility(View.VISIBLE);
+        effectNotice.setText(message);
+        boolean isError = message == R.string.effect_config_error
+                || message == R.string.effect_identity_error
+                || message == R.string.effect_runtime_unavailable;
+        if (isError) {
+            effectNotice.setTextColor(getColor(R.color.status_error_text));
+            effectNotice.setBackgroundResource(R.drawable.bg_notice_error);
         } else {
-            showEffectWarning(message);
+            effectNotice.setTextColor(getColor(R.color.banner_warning_text));
+            effectNotice.setBackgroundResource(R.drawable.bg_notice_warning);
         }
     }
 
@@ -539,7 +724,8 @@ public final class SettingsActivity extends AppCompatActivity {
         }
         updateEditableRow(dryRunSwitch, R.id.row_dry_run, masterEnabled);
         int[] navigationRows = {
-                R.id.row_fast_clear, R.id.row_memory, R.id.row_nirvana, R.id.row_freeze
+                R.id.row_fast_clear, R.id.row_system_clear,
+                R.id.row_memory, R.id.row_nirvana, R.id.row_freeze
         };
         for (int rowId : navigationRows) {
             View row = findViewById(rowId);
@@ -565,19 +751,14 @@ public final class SettingsActivity extends AppCompatActivity {
                 && status.isPrimaryHookExplicitlyUnavailable(hookTargetId);
         boolean editable = masterEnabled && (switchView.isChecked() || !unavailable);
         switchView.setEnabled(editable);
-        findViewById(rowId).setAlpha(editable ? 1f : 0.55f);
-    }
-
-    private void showEffectWarning(int textRes) {
-        effectNotice.setVisibility(View.VISIBLE);
-        effectNotice.setText(textRes);
-        effectNotice.setTextColor(getColor(R.color.banner_warning_text));
-        effectNotice.setBackgroundResource(R.drawable.bg_notice_warning);
+        View row = findViewById(rowId);
+        row.setEnabled(editable);
+        row.setAlpha(editable ? 1f : 0.55f);
     }
 
     private Set<String> enabledHookTargets(ResidencyPolicyDocument residency) {
         if (!ModuleSettings.getLocalBoolean(this, ModuleSettings.KEY_MASTER_ENABLE)) {
-            return java.util.Collections.emptySet();
+            return Collections.emptySet();
         }
         Set<String> result = new LinkedHashSet<>();
         for (FeatureCatalog.FeatureSpec spec : FeatureCatalog.all()) {
@@ -592,6 +773,7 @@ public final class SettingsActivity extends AppCompatActivity {
 
     private void refreshNavigationCounts() {
         setGroupCount(R.id.status_fast_clear, FeatureCatalog.GROUP_FAST_CLEAR);
+        setGroupCount(R.id.status_system_clear, FeatureCatalog.GROUP_SYSTEM_CLEAR);
         setGroupCount(R.id.status_memory, FeatureCatalog.GROUP_MEMORY);
         setGroupCount(R.id.status_nirvana, FeatureCatalog.GROUP_NIRVANA);
         setGroupCount(R.id.status_freeze, FeatureCatalog.GROUP_FREEZE);

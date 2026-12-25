@@ -34,6 +34,14 @@
     <string name="preset_strong">增强</string>
     <string name="preset_custom">自定义</string>
     <string name="preset_applied">已保存“%1$s”预设</string>
+    <string name="preset_undone">已恢复之前的保护设置</string>
+    <string name="undo">撤销</string>
+    <string name="preset_summary_balanced">开启 3 项基础保护，兼顾日常后台留存与待机功耗</string>
+    <string name="preset_summary_strong">在基础保护外额外开启相机启动、游戏启动、赛事模式与低内存快速清理</string>
+    <string name="preset_summary_custom">在下方按分类自由调整高级保护与后台冻结规则</string>
+    <string name="preset_switched_custom">已自动切换为“自定义”模式</string>
+    <string name="status_paused">后台保护已暂停</string>
+    <string name="status_paused_summary">总开关已关闭，模块暂不改变系统后台管理行为</string>
     <string name="preset_risk_dialog_title">选择“增强”预设？</string>
     <string name="preset_risk_dialog_message">此预设将新增开启 %1$d 项高风险保护，可能增加内存占用和待机耗电；内存不足时也可能影响相机、游戏或其他前台应用启动。建议先开启观察模式。</string>
     <string name="apply_anyway">仍然选择</string>
@@ -48,8 +56,12 @@
     <string name="oguard_stop_summary">减少系统因后台管理而强制停止应用</string>
 
     <string name="advanced_title">高级策略</string>
-    <string name="fast_clear_nav_title">相机、游戏与 AI 后台保护</string>
-    <string name="fast_clear_nav_summary">分别控制相机、游戏和 AI 功能启动时的后台清理</string>
+    <string name="fast_clear_nav_title">场景后台保护</string>
+    <string name="fast_clear_nav_summary">控制相机、游戏、赛事模式与 AI 场景的后台清理</string>
+    <string name="system_clear_nav_title">系统后台清理保护</string>
+    <string name="system_clear_nav_summary">控制息屏、待机、深度省电及外部组件触发的后台清理</string>
+    <string name="system_clear_page_title">系统后台清理保护</string>
+    <string name="system_clear_page_subtitle">减少系统在息屏待机、深度省电或外部组件请求时批量清理后台应用</string>
     <string name="memory_nav_title">低内存清理保护</string>
     <string name="memory_nav_summary">控制内存紧张时较激进的后台应用清理</string>
     <string name="nirvana_nav_title">应用分组清理保护</string>
@@ -291,6 +303,10 @@
     <string name="risk_notice_experimental">下方设置的兼容性可能因系统版本而异</string>
     <string name="risk_notice_high_experimental">下方设置会减少系统内存回收，兼容性也可能因系统版本而异</string>
     <string name="risk_notice_very_high_experimental">下方设置可能明显影响内存回收或系统稳定性，兼容性也可能因系统版本而异</string>
+    <string name="risk_notice_freeze_high">下方设置会减少系统冻结后台应用，可能会略微增加待机耗电</string>
+    <string name="risk_notice_freeze_very_high">下方设置可能明显增加待机耗电，或让应用更长时间保持后台运行，请谨慎开启</string>
+    <string name="risk_notice_freeze_very_high_experimental">下方设置可能明显增加待机耗电，兼容性也可能因系统版本而异</string>
+    <string name="feature_group_not_applicable_empty">当前系统版本不包含此分类下的特有后台机制，无需额外配置</string>
     <string name="status_diagnostic">仅检测</string>
     <string name="enabled_count">已开启 %1$d 项</string>
     <string name="none_enabled">未开启</string>
@@ -313,6 +329,7 @@
 
     <string name="risk_dialog_title">开启“%1$s”？</string>
     <string name="risk_dialog_message">减少系统清理可能增加内存占用和待机耗电；内存不足时也可能影响相机、游戏或前台应用启动。建议先开启观察模式。</string>
+    <string name="risk_dialog_freeze_message">减少后台冻结可能会增加待机耗电，并使更多应用长期驻留内存。建议先开启观察模式，或优先在“应用驻留”中按需管理。</string>
     <string name="cancel">取消</string>
     <string name="enable_anyway">仍然开启</string>
     <string name="settings_saved">设置已保存</string>
@@ -325,6 +342,7 @@
     <string name="stats_metric_observed">已检测</string>
     <string name="stats_metric_blocked">已阻止</string>
     <string name="stats_metric_fail_open">异常放行</string>
+    <string name="stats_metrics_accessibility">已检测 %1$s，已阻止 %2$s，异常放行 %3$s</string>
     <string name="copy_debug">复制脱敏诊断信息</string>
     <string name="reset_stats">清除运行记录</string>
     <string name="reset_stats_title">清除所有运行记录？</string>

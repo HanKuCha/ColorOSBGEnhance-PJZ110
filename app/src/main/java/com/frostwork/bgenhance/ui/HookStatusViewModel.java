@@ -104,8 +104,13 @@ public final class HookStatusViewModel implements AutoCloseable {
             return errorCode;
         }
 
+        public boolean hasReadyRows() {
+            return status == Status.READY
+                    || (status == Status.LOADING && !bootId.isEmpty() && !rows.isEmpty());
+        }
+
         public boolean hasProcessReport(String processId) {
-            if (status != Status.READY) return false;
+            if (!hasReadyRows()) return false;
             for (DiagnosticsHookState row : rows) {
                 if (same(processId, row.processId)
                         && DiagnosticsTargetIds.RUNTIME_PROCESS.equals(row.hookTargetId)) {
@@ -116,7 +121,7 @@ public final class HookStatusViewModel implements AutoCloseable {
         }
 
         public boolean hasCurrentProcess(String processId, int localModuleVersionCode) {
-            if (status != Status.READY) return false;
+            if (!hasReadyRows()) return false;
             for (DiagnosticsHookState row : rows) {
                 if (same(processId, row.processId)
                         && DiagnosticsTargetIds.RUNTIME_PROCESS.equals(row.hookTargetId)
@@ -129,7 +134,7 @@ public final class HookStatusViewModel implements AutoCloseable {
         }
 
         public int configRevision(String processId) {
-            if (status != Status.READY) return -1;
+            if (!hasReadyRows()) return -1;
             int revision = -1;
             for (DiagnosticsHookState row : rows) {
                 if (same(processId, row.processId)
@@ -142,7 +147,7 @@ public final class HookStatusViewModel implements AutoCloseable {
         }
 
         public boolean hasConfigError(String processId) {
-            if (status != Status.READY) return false;
+            if (!hasReadyRows()) return false;
             for (DiagnosticsHookState row : rows) {
                 if (same(processId, row.processId)
                         && DiagnosticsTargetIds.RUNTIME_CONFIG.equals(row.hookTargetId)
@@ -155,7 +160,7 @@ public final class HookStatusViewModel implements AutoCloseable {
 
         public Identity identity(
                 String processId, int localConfigRevision, long localPolicyRevision) {
-            if (status != Status.READY) return Identity.MISSING;
+            if (!hasReadyRows()) return Identity.MISSING;
             DiagnosticsHookState selected = null;
             for (DiagnosticsHookState row : rows) {
                 if (!same(processId, row.processId)
@@ -237,17 +242,39 @@ public final class HookStatusViewModel implements AutoCloseable {
         }
     }
 
+    private static volatile State sProcessCachedReady;
+
     private final Object lock = new Object();
     private final Source source;
     private final Executor callbackExecutor;
-    private State state = State.idle();
+    private final boolean useProcessCache;
+    private State state;
     private Listener listener;
     private long generation;
     private boolean closed;
 
     public HookStatusViewModel(Source source, Executor callbackExecutor) {
+        this(source, callbackExecutor, false);
+    }
+
+    private HookStatusViewModel(
+            Source source, Executor callbackExecutor, boolean useProcessCache) {
         this.source = Objects.requireNonNull(source, "source");
         this.callbackExecutor = Objects.requireNonNull(callbackExecutor, "callbackExecutor");
+        this.useProcessCache = useProcessCache;
+        State initial = State.idle();
+        if (useProcessCache) {
+            State cached = sProcessCachedReady;
+            String bootId = safeBootId(source.currentBootId());
+            if (cached != null && !bootId.isEmpty() && bootId.equals(cached.bootId())) {
+                initial = cached;
+            }
+        }
+        this.state = initial;
+    }
+
+    static void clearProcessCacheForTests() {
+        sProcessCachedReady = null;
     }
 
     public static HookStatusViewModel create(Context context) {
@@ -269,7 +296,7 @@ public final class HookStatusViewModel implements AutoCloseable {
                 return sharedBackend.queryHookStatesAsync(limit);
             }
         };
-        return new HookStatusViewModel(source, application.getMainExecutor());
+        return new HookStatusViewModel(source, application.getMainExecutor(), true);
     }
 
     public void setListener(Listener listener) {
@@ -338,7 +365,11 @@ public final class HookStatusViewModel implements AutoCloseable {
                 publishError(requestGeneration, "boot_changed");
                 return;
             }
-            publish(requestGeneration, State.ready(requestedBootId, page.items));
+            State readyState = State.ready(requestedBootId, page.items);
+            if (useProcessCache) {
+                sProcessCachedReady = readyState;
+            }
+            publish(requestGeneration, readyState);
         });
     }
 

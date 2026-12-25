@@ -2,6 +2,7 @@ package com.frostwork.bgenhance.ui;
 
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -11,6 +12,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.frostwork.bgenhance.ModuleApplication;
 import com.frostwork.bgenhance.ModuleSettings;
 import com.frostwork.bgenhance.R;
+import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
@@ -58,19 +60,21 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_feature_settings);
         UiUtils.applyWindowStyle(this);
+        MaterialToolbar toolbar = findViewById(R.id.toolbar);
+        UiUtils.applyEdgeToEdge(this, toolbar, findViewById(R.id.feature_scroll), null);
         group = getIntent().getStringExtra(EXTRA_GROUP);
         if (FeatureCatalog.forGroup(group).isEmpty()) {
             group = FeatureCatalog.GROUP_FAST_CLEAR;
         }
         if (!ensureCustomMode()) return;
-        ((com.google.android.material.appbar.MaterialToolbar) findViewById(R.id.toolbar))
-                .setNavigationOnClickListener(v -> finish());
+        toolbar.setNavigationOnClickListener(v -> finish());
         ((TextView) findViewById(R.id.page_title)).setText(FeatureCatalog.titleForGroup(group));
         ((TextView) findViewById(R.id.page_subtitle)).setText(FeatureCatalog.subtitleForGroup(group));
         masterDisabledBanner = findViewById(R.id.banner_master_disabled);
         effectNotice = findViewById(R.id.feature_effect_notice);
         container = findViewById(R.id.card_container);
         hookStatusViewModel = HookStatusViewModel.create(this);
+        hookStatus = hookStatusViewModel.state();
         hookStatusViewModel.setListener(state -> {
             hookStatus = state;
             String nextKey = layoutSignature();
@@ -94,13 +98,19 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (!ensureCustomMode()) return;
-        ModuleSettings.notifyConfigChanged(this);
+        if (!ModuleApplication.isConfigSynced(this)) {
+            ModuleSettings.notifyConfigChanged(this);
+        }
         if (resumedOnce) {
             if (hookStatusViewModel != null) {
                 hookStatusViewModel.refresh();
                 hookStatus = hookStatusViewModel.state();
             }
-            buildRows();
+            if (!layoutSignature().equals(lastRenderedLayoutKey)) {
+                buildRows();
+            } else {
+                updateEffectNotice(visibleSpecs());
+            }
         } else {
             resumedOnce = true;
         }
@@ -132,13 +142,42 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
                 masterEnabled && ModuleSettings.getLocalBoolean(this, ModuleSettings.KEY_DRY_RUN)
                         ? View.VISIBLE : View.GONE);
 
-        List<List<FeatureCatalog.FeatureSpec>> sections = groupByRisk(specs);
-        for (int sectionIndex = 0; sectionIndex < sections.size(); sectionIndex++) {
-            List<FeatureCatalog.FeatureSpec> section = sections.get(sectionIndex);
-            addRiskSection(section, sectionIndex < sections.size() - 1);
+        if (specs.isEmpty()) {
+            addNotApplicableEmptyCard();
+        } else {
+            List<List<FeatureCatalog.FeatureSpec>> sections = groupByRisk(specs);
+            for (int sectionIndex = 0; sectionIndex < sections.size(); sectionIndex++) {
+                List<FeatureCatalog.FeatureSpec> section = sections.get(sectionIndex);
+                addRiskSection(section, sectionIndex < sections.size() - 1);
+            }
         }
         lastRenderedLayoutKey = layoutSignature();
         updateEffectNotice(specs);
+    }
+
+    private void addNotApplicableEmptyCard() {
+        MaterialCardView card = createStyledCard();
+        TextView empty = new TextView(this);
+        empty.setText(R.string.feature_group_not_applicable_empty);
+        empty.setTextAppearance(R.style.TextAppearance_ColorOSBgEnhance_Summary);
+        empty.setGravity(Gravity.CENTER);
+        int pad = UiUtils.dp(this, 24);
+        empty.setPadding(pad, pad, pad, pad);
+        card.addView(empty, new MaterialCardView.LayoutParams(
+                MaterialCardView.LayoutParams.MATCH_PARENT,
+                MaterialCardView.LayoutParams.WRAP_CONTENT));
+        container.addView(card, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    private MaterialCardView createStyledCard() {
+        MaterialCardView card = new MaterialCardView(this);
+        card.setCardBackgroundColor(getColor(R.color.card_bg));
+        card.setRadius(getResources().getDimension(R.dimen.card_radius));
+        card.setCardElevation(0f);
+        card.setStrokeWidth(UiUtils.dp(this, 1));
+        card.setStrokeColor(getColor(R.color.card_stroke));
+        return card;
     }
 
     private String layoutSignature() {
@@ -186,11 +225,7 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
     private void addRiskSection(List<FeatureCatalog.FeatureSpec> specs, boolean addBottomMargin) {
         if (specs.isEmpty()) return;
 
-        MaterialCardView card = new MaterialCardView(this);
-        card.setCardBackgroundColor(getColor(R.color.card_bg));
-        card.setRadius(UiUtils.dp(this, 28));
-        card.setCardElevation(0f);
-
+        MaterialCardView card = createStyledCard();
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         card.addView(content, new MaterialCardView.LayoutParams(
@@ -199,7 +234,8 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
 
         FeatureCatalog.FeatureSpec first = specs.get(0);
         RiskNoticeView header = new RiskNoticeView(this);
-        header.bind(first.risk, first.experimental);
+        header.bind(first.risk, first.experimental,
+                riskNoticeSummaryFor(group, first.risk, first.experimental));
         content.addView(header, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         addDivider(content);
@@ -224,8 +260,18 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
 
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        if (addBottomMargin) cardParams.bottomMargin = UiUtils.dp(this, 16);
+        if (addBottomMargin) {
+            cardParams.bottomMargin = getResources().getDimensionPixelSize(R.dimen.card_spacing);
+        }
         container.addView(card, cardParams);
+    }
+
+    private static int riskNoticeSummaryFor(
+            String group, FeatureCatalog.Risk risk, boolean experimental) {
+        if (!FeatureCatalog.GROUP_FREEZE.equals(group)) return 0;
+        if (experimental) return R.string.risk_notice_freeze_very_high_experimental;
+        if (risk == FeatureCatalog.Risk.VERY_HIGH) return R.string.risk_notice_freeze_very_high;
+        return R.string.risk_notice_freeze_high;
     }
 
     private void addDivider(LinearLayout parent) {
@@ -233,8 +279,8 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
         divider.setBackgroundColor(getColor(R.color.divider));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(this, 1));
-        params.setMarginStart(UiUtils.dp(this, 20));
-        params.setMarginEnd(UiUtils.dp(this, 20));
+        params.setMarginStart(UiUtils.dp(this, 16));
+        params.setMarginEnd(UiUtils.dp(this, 16));
         parent.addView(divider, params);
     }
 
@@ -244,21 +290,20 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
         if (checked && FeatureCatalog.needsRiskConfirmation(spec)
                 && !ModuleSettings.prefs(this).getBoolean(
                         FeatureCatalog.riskConfirmationKey(spec), false)) {
+            if (row != null) row.setCheckedSilently(false);
             dismissActiveDialog();
+            int messageRes = FeatureCatalog.GROUP_FREEZE.equals(group)
+                    ? R.string.risk_dialog_freeze_message
+                    : R.string.risk_dialog_message;
             AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                     .setTitle(getString(R.string.risk_dialog_title, getString(spec.titleRes)))
-                    .setMessage(R.string.risk_dialog_message)
-                    .setNegativeButton(R.string.cancel, (d, which) -> {
-                        if (!isFinishing() && !isDestroyed()) buildRows();
-                    })
+                    .setMessage(messageRes)
+                    .setNegativeButton(R.string.cancel, null)
                     .setPositiveButton(R.string.enable_anyway, (d, which) -> {
                         if (isFinishing() || isDestroyed()) return;
                         ModuleSettings.prefs(this).edit()
                                 .putBoolean(FeatureCatalog.riskConfirmationKey(spec), true).apply();
-                        persist(spec, null, true);
-                    })
-                    .setOnCancelListener(d -> {
-                        if (!isFinishing() && !isDestroyed()) buildRows();
+                        persist(spec, row, true);
                     })
                     .create();
             dialog.setOnDismissListener(d -> {
@@ -291,9 +336,11 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
         } else {
             buildRows();
         }
-        Snackbar.make(findViewById(android.R.id.content),
-                saved ? R.string.settings_saved : R.string.settings_save_failed,
-                saved ? Snackbar.LENGTH_SHORT : Snackbar.LENGTH_LONG).show();
+        if (!saved) {
+            Snackbar.make(findViewById(android.R.id.content),
+                    R.string.settings_save_failed,
+                    Snackbar.LENGTH_LONG).show();
+        }
         updateEffectNotice(visibleSpecs());
     }
 
@@ -316,7 +363,7 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
         }
     }
 
-    private long remainingPendingGraceMs() {
+    private long remainingPendingGraceMs(int messageRes) {
         long remaining = 0L;
         if (lastLocalEditElapsedMs > 0L) {
             long elapsed = SystemClock.elapsedRealtime() - lastLocalEditElapsedMs;
@@ -330,6 +377,12 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
             long wallAge = System.currentTimeMillis() - updatedAt;
             if (wallAge >= 0L && wallAge < PENDING_NOTICE_GRACE_MS) {
                 remaining = Math.max(remaining, PENDING_NOTICE_GRACE_MS - wallAge);
+            }
+        }
+        if (messageRes == R.string.effect_config_service_waiting) {
+            long processAge = ModuleApplication.processElapsedMillis();
+            if (processAge >= 0L && processAge < PENDING_NOTICE_GRACE_MS) {
+                remaining = Math.max(remaining, PENDING_NOTICE_GRACE_MS - processAge);
             }
         }
         return remaining;
@@ -364,8 +417,9 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
 
     void renderEffectNoticeMessage(int message) {
         if (effectNotice == null) return;
-        if (message == R.string.effect_config_pending) {
-            long graceRemaining = remainingPendingGraceMs();
+        if (message == R.string.effect_config_pending
+                || message == R.string.effect_config_service_waiting) {
+            long graceRemaining = remainingPendingGraceMs(message);
             if (graceRemaining > 0L && effectNotice.getVisibility() != View.VISIBLE) {
                 schedulePendingGraceExpiry(graceRemaining + 50L);
                 return;

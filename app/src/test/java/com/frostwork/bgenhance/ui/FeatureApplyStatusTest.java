@@ -41,7 +41,7 @@ public final class FeatureApplyStatusTest {
     @Test
     public void disabledFeatureHookDoesNotCreatePersistentWarning() {
         List<FeatureCatalog.FeatureSpec> onlyTournament = java.util.Collections.singletonList(
-                FeatureCatalog.forGroup(FeatureCatalog.GROUP_FAST_CLEAR).get(4));
+                FeatureCatalog.forGroup(FeatureCatalog.GROUP_FAST_CLEAR).get(3));
         assertEquals(0, message(
                 readyRows("FAILED_FAIL_OPEN", "INSTALLED"),
                 true,
@@ -70,7 +70,7 @@ public final class FeatureApplyStatusTest {
                         HookTargetIds.STATUS_NOT_APPLICABLE_ROM_ABSENT)));
         FeatureCatalog.FeatureSpec aiBatterySpec = null;
         for (FeatureCatalog.FeatureSpec spec : FeatureCatalog.forGroup(
-                FeatureCatalog.GROUP_FAST_CLEAR)) {
+                FeatureCatalog.GROUP_SYSTEM_CLEAR)) {
             if (HookTargetIds.ATHENA_AI_BATTERY_CLEAR.equals(spec.hookTargetId)) {
                 aiBatterySpec = spec;
                 break;

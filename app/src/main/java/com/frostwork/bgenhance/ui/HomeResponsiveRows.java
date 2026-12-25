@@ -13,9 +13,15 @@ final class HomeResponsiveRows {
     private HomeResponsiveRows() {}
 
     static void adaptResidencyRow(View row, float fontScale) {
+        adaptNavigationRow(
+                row, R.id.residency_home_text_container, R.id.status_residency, fontScale);
+    }
+
+    static void adaptNavigationRow(
+            View row, int textContainerId, int statusId, float fontScale) {
         if (row == null || fontScale < STACK_STATUS_FONT_SCALE) return;
-        LinearLayout textContainer = row.findViewById(R.id.residency_home_text_container);
-        TextView status = row.findViewById(R.id.status_residency);
+        LinearLayout textContainer = row.findViewById(textContainerId);
+        TextView status = row.findViewById(statusId);
         if (textContainer == null || status == null || status.getParent() == textContainer) return;
         ViewGroup oldParent = (ViewGroup) status.getParent();
         oldParent.removeView(status);

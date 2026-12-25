@@ -30,9 +30,10 @@ public final class SettingSwitchRow extends LinearLayout {
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
         setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        setMinimumHeight(UiUtils.dp(context, 92));
-        setPaddingRelative(UiUtils.dp(context, 20), UiUtils.dp(context, 14),
-                UiUtils.dp(context, 16), UiUtils.dp(context, 14));
+        setMinimumHeight(context.getResources().getDimensionPixelSize(
+                R.dimen.setting_row_min_height));
+        setPaddingRelative(UiUtils.dp(context, 20), UiUtils.dp(context, 12),
+                UiUtils.dp(context, 16), UiUtils.dp(context, 12));
         TypedArray selectable = context.obtainStyledAttributes(
                 new int[]{android.R.attr.selectableItemBackground});
         try {

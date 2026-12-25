@@ -22,11 +22,12 @@ final class FeatureApplyStatus {
             List<FeatureCatalog.FeatureSpec> specs) {
         if (state == null
                 || state.status() == HookStatusViewModel.Status.IDLE
-                || state.status() == HookStatusViewModel.Status.LOADING) {
+                || (state.status() == HookStatusViewModel.Status.LOADING
+                        && !state.hasReadyRows())) {
             return 0;
         }
         if (specs == null || specs.isEmpty()) return 0;
-        if (state.status() != HookStatusViewModel.Status.READY) {
+        if (!state.hasReadyRows()) {
             return R.string.effect_runtime_unavailable;
         }
         if (localConfigError
