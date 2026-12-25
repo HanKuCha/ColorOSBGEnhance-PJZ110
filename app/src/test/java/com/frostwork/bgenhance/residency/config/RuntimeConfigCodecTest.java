@@ -161,6 +161,10 @@ public final class RuntimeConfigCodecTest {
                 "\"revision\":0", "\"revision\":-1")));
         assertThrows(RuntimeConfigValidationException.class, () -> codec.decode(encoded.replace(
                 "\"updatedAtEpochMs\":0", "\"updatedAtEpochMs\":-1")));
+        assertThrows(RuntimeConfigValidationException.class, () -> codec.decode(encoded.replace(
+                "\"policyRevision\":0", "\"policyRevision\":-1")));
+        assertTrue(com.frostwork.bgenhance.residency.codec.ResidencyPolicyValidator.MAX_JSON_BYTES
+                < RuntimeConfigValidator.MAX_JSON_BYTES);
     }
 
     @Test

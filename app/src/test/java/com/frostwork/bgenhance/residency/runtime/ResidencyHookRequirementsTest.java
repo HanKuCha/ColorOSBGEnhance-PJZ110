@@ -90,7 +90,7 @@ public final class ResidencyHookRequirementsTest {
                 true, ResidencyMode.CUSTOM, KillPolicy.none(), freeze,
                 WakePolicy.allowAll(), resources, RefreezePolicy.followSystem()));
 
-        assertTrue(targets.contains(HookTargetIds.HANS_CORE_EXEMPTION));
+        assertFalse(targets.contains(HookTargetIds.HANS_CORE_EXEMPTION));
         assertTrue(targets.contains(HookTargetIds.HANS_LCD_ON_EXEMPTION));
         assertTrue(targets.contains(HookTargetIds.HANS_RESOURCE_DISPATCH));
         assertTrue(targets.contains(HookTargetIds.HANS_ACTIVE_RECOVERY));

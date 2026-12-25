@@ -48,8 +48,8 @@ public final class LegacyHansPolicyImporter {
                 rule.rToMDelayMs,
                 rule.mToFDelayMs,
                 fullExemption,
-                fullExemption,
-                fullExemption);
+                false,
+                false);
 
         WakePolicy wake = fullExemption
                 ? WakePolicy.allowAll()
@@ -62,11 +62,16 @@ public final class LegacyHansPolicyImporter {
 
         ResourcePolicy resources = new ResourcePolicy(
                 rule.keepNetwork, resourceTypes(rule.bypassProxyFlags));
-        RefreezeMode refreezeMode = rule.packetRefreezeMs > 0L || rule.alarmRefreezeMs > 0L
-                ? RefreezeMode.AFTER_WAKE : RefreezeMode.SYSTEM;
-        RefreezePolicy refreeze = new RefreezePolicy(
-                refreezeMode, 0L, rule.packetRefreezeMs, rule.alarmRefreezeMs,
-                0L, 0L, 0L, 0L);
+        RefreezePolicy refreeze;
+        if (fullExemption) {
+            refreeze = RefreezePolicy.followSystem();
+        } else {
+            RefreezeMode refreezeMode = rule.packetRefreezeMs > 0L || rule.alarmRefreezeMs > 0L
+                    ? RefreezeMode.AFTER_WAKE : RefreezeMode.SYSTEM;
+            refreeze = new RefreezePolicy(
+                    refreezeMode, 0L, rule.packetRefreezeMs, rule.alarmRefreezeMs,
+                    0L, 0L, 0L, 0L);
+        }
 
         return new AppResidencyPolicy(
                 rule.packageName,
@@ -108,28 +113,42 @@ public final class LegacyHansPolicyImporter {
     private static Set<WakeSource> wakeSources(int flags) {
         if (flags == 0) return Collections.emptySet();
         EnumSet<WakeSource> sources = EnumSet.noneOf(WakeSource.class);
-        add(sources, WakeSource.ASYNC_BINDER, flags,
+        addConfigurableWakeSource(sources, WakeSource.ASYNC_BINDER, flags,
                 LegacyHansWireConstants.WAKE_ASYNC_BINDER);
-        add(sources, WakeSource.SYNC_BINDER, flags,
+        addConfigurableWakeSource(sources, WakeSource.SYNC_BINDER, flags,
                 LegacyHansWireConstants.WAKE_SYNC_BINDER);
-        add(sources, WakeSource.TRANSACTION_BINDER, flags,
+        addConfigurableWakeSource(sources, WakeSource.TRANSACTION_BINDER, flags,
                 LegacyHansWireConstants.WAKE_TRANSACTION_BINDER);
-        add(sources, WakeSource.SIGNAL, flags, LegacyHansWireConstants.WAKE_SIGNAL);
-        add(sources, WakeSource.ACTIVITY_INPUT, flags,
+        addConfigurableWakeSource(sources, WakeSource.SIGNAL, flags,
+                LegacyHansWireConstants.WAKE_SIGNAL);
+        addConfigurableWakeSource(sources, WakeSource.ACTIVITY_INPUT, flags,
                 LegacyHansWireConstants.WAKE_ACTIVITY_INPUT);
-        add(sources, WakeSource.SERVICE, flags, LegacyHansWireConstants.WAKE_SERVICE);
-        add(sources, WakeSource.BROADCAST, flags, LegacyHansWireConstants.WAKE_BROADCAST);
-        add(sources, WakeSource.PROVIDER, flags, LegacyHansWireConstants.WAKE_PROVIDER);
-        add(sources, WakeSource.JOB_SYNC, flags, LegacyHansWireConstants.WAKE_JOB_SYNC);
-        add(sources, WakeSource.WAKE_LOCK, flags, LegacyHansWireConstants.WAKE_WAKE_LOCK);
-        add(sources, WakeSource.AUDIO_MEDIA, flags,
+        addConfigurableWakeSource(sources, WakeSource.SERVICE, flags,
+                LegacyHansWireConstants.WAKE_SERVICE);
+        addConfigurableWakeSource(sources, WakeSource.BROADCAST, flags,
+                LegacyHansWireConstants.WAKE_BROADCAST);
+        addConfigurableWakeSource(sources, WakeSource.PROVIDER, flags,
+                LegacyHansWireConstants.WAKE_PROVIDER);
+        addConfigurableWakeSource(sources, WakeSource.JOB_SYNC, flags,
+                LegacyHansWireConstants.WAKE_JOB_SYNC);
+        addConfigurableWakeSource(sources, WakeSource.WAKE_LOCK, flags,
+                LegacyHansWireConstants.WAKE_WAKE_LOCK);
+        addConfigurableWakeSource(sources, WakeSource.AUDIO_MEDIA, flags,
                 LegacyHansWireConstants.WAKE_AUDIO_MEDIA);
-        add(sources, WakeSource.CONNECTIVITY, flags,
+        addConfigurableWakeSource(sources, WakeSource.CONNECTIVITY, flags,
                 LegacyHansWireConstants.WAKE_CONNECTIVITY);
-        add(sources, WakeSource.SYSTEM_SCENE, flags,
+        addConfigurableWakeSource(sources, WakeSource.SYSTEM_SCENE, flags,
                 LegacyHansWireConstants.WAKE_SYSTEM_SCENE);
-        add(sources, WakeSource.OTHER, flags, LegacyHansWireConstants.WAKE_OTHER);
+        addConfigurableWakeSource(sources, WakeSource.OTHER, flags,
+                LegacyHansWireConstants.WAKE_OTHER);
         return sources;
+    }
+
+    private static void addConfigurableWakeSource(
+            Set<WakeSource> target, WakeSource value, int flags, int flag) {
+        if (has(flags, flag) && !value.isAlwaysAllowed()) {
+            target.add(value);
+        }
     }
 
     private static <T extends Enum<T>> void add(Set<T> target, T value, int flags, int flag) {

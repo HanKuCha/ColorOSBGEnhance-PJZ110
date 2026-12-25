@@ -78,10 +78,6 @@ public final class ResidencyHookRequirements {
             targets.add(HookTargetIds.HANS_R_TO_M_TIMING);
             targets.add(HookTargetIds.HANS_M_TO_F_TIMING);
         }
-        if (!policy.fullExemption() && policy.coreExemption()) {
-            targets.add(HookTargetIds.HANS_CORE_EXEMPTION);
-            recoveryRequired = true;
-        }
         if (policy.fullExemption() || policy.lcdOnExemption()) {
             targets.add(HookTargetIds.HANS_LCD_ON_EXEMPTION);
             recoveryRequired = true;

@@ -18,7 +18,8 @@ import java.util.regex.Pattern;
 
 /** Applies the safety limits shared by policy encoding and decoding. */
 public final class ResidencyPolicyValidator {
-    public static final int MAX_JSON_BYTES = 512 * 1024;
+    /** Reserves 16 KiB headroom inside RuntimeConfigValidator.MAX_JSON_BYTES (512 KiB). */
+    public static final int MAX_JSON_BYTES = 496 * 1024;
     public static final int MAX_RULES = 512;
     public static final long MIN_NON_ZERO_DELAY_MS = 1_000L;
     public static final long MAX_DELAY_MS = 24L * 60L * 60L * 1_000L;

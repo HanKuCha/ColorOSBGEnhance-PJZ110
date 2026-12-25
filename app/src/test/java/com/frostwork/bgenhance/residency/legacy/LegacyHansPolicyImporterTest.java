@@ -72,7 +72,8 @@ public final class LegacyHansPolicyImporterTest {
         assertEquals(WakeMode.THROTTLE, policy.wakePolicy().modeFor(WakeSource.PACKET));
         assertEquals(WakeMode.BLOCK, policy.wakePolicy().modeFor(WakeSource.ALARM));
         assertEquals(WakeMode.BLOCK, policy.wakePolicy().modeFor(WakeSource.SERVICE));
-        assertEquals(WakeMode.BLOCK, policy.wakePolicy().modeFor(WakeSource.PROVIDER));
+        assertEquals(WakeMode.ALLOW, policy.wakePolicy().modeFor(WakeSource.PROVIDER));
+        assertFalse(policy.freezePolicy().coreExemption());
         assertTrue(policy.resourcePolicy().keepNetwork());
         assertTrue(policy.resourcePolicy().keeps(ResourceType.AUDIO));
         assertTrue(policy.resourcePolicy().keeps(ResourceType.JOB));
@@ -107,12 +108,15 @@ public final class LegacyHansPolicyImporterTest {
         String json = "{\"version\":5,\"rules\":[{"
                 + "\"package\":\"com.example.residency.managed\",\"fullExempt\":true,"
                 + "\"blockedFreezeSources\":15,\"packetWakeMode\":2,"
+                + "\"packetRefreezeMs\":30000,"
                 + "\"alarmWakeMode\":2,\"blockedWakeSources\":16383}]}";
 
         AppResidencyPolicy policy = LegacyHansPolicyImporter.importJson(json).policies().get(0);
 
         assertTrue(policy.freezePolicy().fullExemption());
+        assertFalse(policy.freezePolicy().coreExemption());
         assertAllFreezeSources(policy, false);
+        assertEquals(RefreezeMode.SYSTEM, policy.refreezePolicy().mode());
         for (WakeSource source : WakeSource.values()) {
             assertEquals(source.name(), WakeMode.ALLOW, policy.wakePolicy().modeFor(source));
         }
@@ -139,6 +143,14 @@ public final class LegacyHansPolicyImporterTest {
         assertImportError("{\"version\":6}", "unsupported_schema");
         assertImportError("{\"version\":5,\"rules\":[{\"package\":\"bad package\"}]}",
                 "invalid_package");
+        assertImportError("{\"version\":5,\"rules\":[{\"package\":\"single\"}]}",
+                "invalid_package");
+        assertImportError("{\"version\":5,\"rules\":[{\"package\":\"1com.example.app\"}]}",
+                "invalid_package");
+        assertImportError("{\"version\":5,\"rules\":[{\"package\":\"com.example.valid\","
+                + "\"enabled\":\"yes\"}]}", "invalid_document");
+        assertImportError("{\"version\":5,\"rules\":[{\"package\":\"com.example.valid\","
+                + "\"rToMMs\":\"fast\"}]}", "invalid_document");
         assertImportError("{\"version\":5,\"rules\":[{"
                         + "\"package\":\"com.example.valid\",\"blockedFreezeSources\":16}]}",
                 "invalid_freeze_sources");

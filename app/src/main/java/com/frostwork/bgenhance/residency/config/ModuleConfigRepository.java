@@ -96,6 +96,20 @@ public final class ModuleConfigRepository {
     private static RuntimeConfigDocument readRuntimeConfigLocked(Context context) {
         Objects.requireNonNull(context, "context");
         SharedPreferences preferences = ModuleSettings.prefs(context);
+        int revision = Math.max(0, preferences.getInt(ModuleSettings.KEY_CONFIG_REVISION, 1));
+        long updatedAt = Math.max(0L, preferences.getLong(ModuleSettings.KEY_CONFIG_UPDATED_AT, 0L));
+        return buildRuntimeConfig(
+                preferences,
+                revision,
+                updatedAt,
+                readResidencyPolicyLocked(context));
+    }
+
+    private static RuntimeConfigDocument buildRuntimeConfig(
+            SharedPreferences preferences,
+            long revision,
+            long updatedAtEpochMs,
+            ResidencyPolicyDocument residency) {
         Map<String, Boolean> featureFlags = new LinkedHashMap<>();
         for (Map.Entry<String, Boolean> entry : ModuleSettings.defaults().entrySet()) {
             String key = entry.getKey();
@@ -105,6 +119,12 @@ public final class ModuleConfigRepository {
                 continue;
             }
             featureFlags.put(key, preferences.getBoolean(key, entry.getValue()));
+        }
+        String activePreset = preferences.getString(
+                ModuleSettings.KEY_ACTIVE_PRESET,
+                ModuleSettings.PRESET_BALANCED);
+        if (activePreset == null || activePreset.isEmpty()) {
+            activePreset = ModuleSettings.PRESET_BALANCED;
         }
         GlobalFeatureConfig global = new GlobalFeatureConfig(
                 preferences.getBoolean(
@@ -116,17 +136,15 @@ public final class ModuleConfigRepository {
                 preferences.getBoolean(
                         ModuleSettings.KEY_VERBOSE_LOG,
                         ModuleSettings.defaultFor(ModuleSettings.KEY_VERBOSE_LOG)),
-                preferences.getString(
-                        ModuleSettings.KEY_ACTIVE_PRESET,
-                        ModuleSettings.PRESET_BALANCED),
+                activePreset,
                 featureFlags);
         return new RuntimeConfigDocument(
                 RuntimeConfigDocument.DOCUMENT_TYPE,
                 RuntimeConfigDocument.CURRENT_SCHEMA_VERSION,
-                preferences.getInt(ModuleSettings.KEY_CONFIG_REVISION, 1),
-                preferences.getLong(ModuleSettings.KEY_CONFIG_UPDATED_AT, 0L),
+                Math.max(0L, revision),
+                Math.max(0L, updatedAtEpochMs),
                 global,
-                readResidencyPolicyLocked(context));
+                residency);
     }
 
     public static String readRuntimeConfigJson(Context context) {
@@ -153,10 +171,14 @@ public final class ModuleConfigRepository {
 
         int nextRevision = nextConfigRevision(
                 preferences.getInt(ModuleSettings.KEY_CONFIG_REVISION, 1));
+        long updatedAt = Math.max(0L, System.currentTimeMillis());
+        String encodedPolicy = POLICY_CODEC.encode(next);
+        // Validate the complete outer runtime envelope before committing local storage.
+        RUNTIME_CODEC.encode(buildRuntimeConfig(preferences, nextRevision, updatedAt, next));
         boolean saved = preferences.edit()
-                .putString(ModuleSettings.KEY_RESIDENCY_POLICY_JSON, POLICY_CODEC.encode(next))
+                .putString(ModuleSettings.KEY_RESIDENCY_POLICY_JSON, encodedPolicy)
                 .putInt(ModuleSettings.KEY_CONFIG_REVISION, nextRevision)
-                .putLong(ModuleSettings.KEY_CONFIG_UPDATED_AT, System.currentTimeMillis())
+                .putLong(ModuleSettings.KEY_CONFIG_UPDATED_AT, updatedAt)
                 .commit();
         if (saved) ModuleSettings.notifyConfigChanged(context);
         return saved;

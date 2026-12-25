@@ -1,6 +1,7 @@
 package com.frostwork.bgenhance.residency.config;
 
 import com.frostwork.bgenhance.residency.codec.ResidencyPolicyCodec;
+import com.frostwork.bgenhance.residency.codec.ResidencyPolicyValidationException;
 import com.frostwork.bgenhance.residency.model.ResidencyPolicyDocument;
 import java.math.BigDecimal;
 import java.util.Iterator;
@@ -78,7 +79,10 @@ public final class RuntimeConfigCodec {
             JSONObject residencyJson = requireObject(root, "residency", "residency");
             ResidencyPolicyDocument residency;
             try {
-                residency = residencyCodec.decode(residencyJson.toString());
+                residency = residencyCodec.decode(residencyJson);
+            } catch (ResidencyPolicyValidationException exception) {
+                throw new RuntimeConfigValidationException(
+                        "Invalid residency policy: " + exception.getMessage(), exception);
             } catch (IllegalArgumentException exception) {
                 throw new RuntimeConfigCodecException(
                         "Invalid residency policy: " + exception.getMessage(), exception);

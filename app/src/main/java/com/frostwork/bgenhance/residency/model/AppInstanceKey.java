@@ -71,7 +71,7 @@ public final class AppInstanceKey implements Comparable<AppInstanceKey> {
         }
         String packageName = text.substring(0, separator);
         String userText = text.substring(separator + 1);
-        if (userText.isEmpty() || userText.charAt(0) == '-' || userText.charAt(0) == '+') {
+        if (!isCanonicalPositiveAsciiInt(userText)) {
             throw new IllegalArgumentException("invalid instance identity");
         }
         int userId;
@@ -80,10 +80,18 @@ public final class AppInstanceKey implements Comparable<AppInstanceKey> {
         } catch (NumberFormatException exception) {
             throw new IllegalArgumentException("invalid instance identity");
         }
-        if (userId == 0) {
-            throw new IllegalArgumentException("invalid instance identity");
-        }
         return new AppInstanceKey(packageName, userId);
+    }
+
+    private static boolean isCanonicalPositiveAsciiInt(String text) {
+        if (text.isEmpty()) return false;
+        char first = text.charAt(0);
+        if (first < '1' || first > '9') return false;
+        for (int index = 1; index < text.length(); index++) {
+            char c = text.charAt(index);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
     }
 
     @Override

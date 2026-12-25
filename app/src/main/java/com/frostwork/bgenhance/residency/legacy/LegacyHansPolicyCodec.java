@@ -17,8 +17,9 @@ final class LegacyHansPolicyCodec {
     static final long MIN_DELAY_MS = 1_000L;
     static final long MAX_DELAY_MS = 86_400_000L;
 
+    private static final int MAX_PACKAGE_NAME_LENGTH = 255;
     private static final Pattern PACKAGE_PATTERN =
-            Pattern.compile("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*");
+            Pattern.compile("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+");
 
     private LegacyHansPolicyCodec() {}
 
@@ -31,13 +32,13 @@ final class LegacyHansPolicyCodec {
         }
         try {
             JSONObject root = new JSONObject(json);
-            int version = root.optInt("version", -1);
+            int version = optionalInt(root, "version", -1);
             if (version < LegacyHansWireConstants.MIN_VERSION
                     || version > LegacyHansWireConstants.MAX_VERSION) {
                 throw error("unsupported_schema", "Unsupported legacy policy schema");
             }
-            boolean enabled = root.optBoolean("enabled", false);
-            long revision = Math.max(0L, root.optLong("revision", 0L));
+            boolean enabled = optionalBoolean(root, "enabled", false);
+            long revision = Math.max(0L, optionalLong(root, "revision", 0L));
             List<LegacyHansRule> rules = version == 1
                     ? decodeVersionOne(root) : decodeVersionTwoToFive(root);
             return new LegacyHansPolicyDocument(version, enabled, revision, rules);
@@ -58,10 +59,10 @@ final class LegacyHansPolicyCodec {
         for (int index = 0; index < array.length(); index++) {
             JSONObject item = array.getJSONObject(index);
             String packageName = item.getString("package").trim();
-            String mode = item.optString("mode", "FOLLOW_SYSTEM");
-            boolean enabled = item.optBoolean("enabled", true);
-            long rToM = item.optLong("rToMMs", LegacyHansWireConstants.DEFAULT_R_TO_M_MS);
-            long mToF = item.optLong("mToFMs", LegacyHansWireConstants.DEFAULT_M_TO_F_MS);
+            String mode = optionalString(item, "mode", "FOLLOW_SYSTEM");
+            boolean enabled = optionalBoolean(item, "enabled", true);
+            long rToM = optionalLong(item, "rToMMs", LegacyHansWireConstants.DEFAULT_R_TO_M_MS);
+            long mToF = optionalLong(item, "mToFMs", LegacyHansWireConstants.DEFAULT_M_TO_F_MS);
             validate(packageName, rToM, mToF, 0, 0,
                     LegacyHansWireConstants.WAKE_ALLOW,
                     LegacyHansWireConstants.DEFAULT_PACKET_COOLDOWN_MS, 0L,
@@ -94,23 +95,23 @@ final class LegacyHansPolicyCodec {
         for (int index = 0; index < array.length(); index++) {
             JSONObject item = array.getJSONObject(index);
             String packageName = item.getString("package").trim();
-            boolean enabled = item.optBoolean("enabled", true);
-            boolean fullExemption = item.optBoolean("fullExempt", false);
-            boolean customTiming = item.optBoolean("customTiming", false);
-            long rToM = item.optLong("rToMMs", LegacyHansWireConstants.DEFAULT_R_TO_M_MS);
-            long mToF = item.optLong("mToFMs", LegacyHansWireConstants.DEFAULT_M_TO_F_MS);
-            int blockedFreeze = item.optInt("blockedFreezeSources", 0);
-            int bypassProxy = item.optInt("bypassProxyFlags", 0);
-            boolean keepNetwork = item.optBoolean("keepNetwork", false);
-            int packetMode = item.optInt("packetWakeMode", LegacyHansWireConstants.WAKE_ALLOW);
-            long packetCooldown = item.optLong("packetWakeCooldownMs",
+            boolean enabled = optionalBoolean(item, "enabled", true);
+            boolean fullExemption = optionalBoolean(item, "fullExempt", false);
+            boolean customTiming = optionalBoolean(item, "customTiming", false);
+            long rToM = optionalLong(item, "rToMMs", LegacyHansWireConstants.DEFAULT_R_TO_M_MS);
+            long mToF = optionalLong(item, "mToFMs", LegacyHansWireConstants.DEFAULT_M_TO_F_MS);
+            int blockedFreeze = optionalInt(item, "blockedFreezeSources", 0);
+            int bypassProxy = optionalInt(item, "bypassProxyFlags", 0);
+            boolean keepNetwork = optionalBoolean(item, "keepNetwork", false);
+            int packetMode = optionalInt(item, "packetWakeMode", LegacyHansWireConstants.WAKE_ALLOW);
+            long packetCooldown = optionalLong(item, "packetWakeCooldownMs",
                     LegacyHansWireConstants.DEFAULT_PACKET_COOLDOWN_MS);
-            long packetRefreeze = item.optLong("packetRefreezeMs", 0L);
-            int alarmMode = item.optInt("alarmWakeMode", LegacyHansWireConstants.WAKE_ALLOW);
-            long alarmCooldown = item.optLong("alarmWakeCooldownMs",
+            long packetRefreeze = optionalLong(item, "packetRefreezeMs", 0L);
+            int alarmMode = optionalInt(item, "alarmWakeMode", LegacyHansWireConstants.WAKE_ALLOW);
+            long alarmCooldown = optionalLong(item, "alarmWakeCooldownMs",
                     LegacyHansWireConstants.DEFAULT_ALARM_COOLDOWN_MS);
-            long alarmRefreeze = item.optLong("alarmRefreezeMs", 0L);
-            int blockedWake = item.optInt("blockedWakeSources", 0);
+            long alarmRefreeze = optionalLong(item, "alarmRefreezeMs", 0L);
+            int blockedWake = optionalInt(item, "blockedWakeSources", 0);
             validate(packageName, rToM, mToF, blockedFreeze, bypassProxy,
                     packetMode, packetCooldown, packetRefreeze,
                     alarmMode, alarmCooldown, alarmRefreeze, blockedWake);
@@ -152,7 +153,9 @@ final class LegacyHansPolicyCodec {
             long alarmCooldown,
             long alarmRefreeze,
             int blockedWake) throws LegacyHansImportException {
-        if (packageName == null || !PACKAGE_PATTERN.matcher(packageName).matches()) {
+        if (packageName == null
+                || packageName.length() > MAX_PACKAGE_NAME_LENGTH
+                || !PACKAGE_PATTERN.matcher(packageName).matches()) {
             throw error("invalid_package", "Legacy policy contains an invalid package name");
         }
         requireDelay(rToM, false, "invalid_r_to_m");
@@ -198,6 +201,49 @@ final class LegacyHansPolicyCodec {
         if ((value & ~knownMask) != 0) {
             throw error(code, "Legacy policy contains unknown flag bits");
         }
+    }
+
+    private static boolean optionalBoolean(
+            JSONObject object, String key, boolean fallback) throws LegacyHansImportException {
+        if (!object.has(key) || object.isNull(key)) return fallback;
+        Object value = object.opt(key);
+        if (!(value instanceof Boolean)) {
+            throw error("invalid_document", "Legacy policy field " + key + " must be a boolean");
+        }
+        return (Boolean) value;
+    }
+
+    private static int optionalInt(
+            JSONObject object, String key, int fallback) throws LegacyHansImportException {
+        long value = optionalLong(object, key, fallback);
+        if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
+            throw error("invalid_document", "Legacy policy field " + key + " is out of range");
+        }
+        return (int) value;
+    }
+
+    private static long optionalLong(
+            JSONObject object, String key, long fallback) throws LegacyHansImportException {
+        if (!object.has(key) || object.isNull(key)) return fallback;
+        Object value = object.opt(key);
+        if (!(value instanceof Number)) {
+            throw error("invalid_document", "Legacy policy field " + key + " must be an integer");
+        }
+        try {
+            return new java.math.BigDecimal(value.toString()).longValueExact();
+        } catch (ArithmeticException | NumberFormatException exception) {
+            throw error("invalid_document", "Legacy policy field " + key + " must be an integer");
+        }
+    }
+
+    private static String optionalString(
+            JSONObject object, String key, String fallback) throws LegacyHansImportException {
+        if (!object.has(key) || object.isNull(key)) return fallback;
+        Object value = object.opt(key);
+        if (!(value instanceof String)) {
+            throw error("invalid_document", "Legacy policy field " + key + " must be a string");
+        }
+        return (String) value;
     }
 
     private static LegacyHansImportException error(String code, String message) {

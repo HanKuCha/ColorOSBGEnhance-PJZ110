@@ -61,33 +61,38 @@ public final class ResidencyPolicyCodec {
                 throw malformed("Unexpected content after policy document");
             }
 
-            JSONObject root = (JSONObject) rootValue;
-            int schemaVersion = requireInt(root, "schemaVersion", "schemaVersion");
-            long policyRevision = requireLong(root, "policyRevision", "policyRevision");
-            boolean enabled = requireBoolean(root, "enabled", "enabled");
-            ResidencyMode defaultMode = requireEnum(
-                    root, "defaultNewRuleMode", "defaultNewRuleMode", ResidencyMode.class);
-            JSONArray rulesJson = requireArray(root, "rules", "rules");
-
-            List<AppResidencyPolicy> rules = new ArrayList<>(rulesJson.length());
-            for (int index = 0; index < rulesJson.length(); index++) {
-                String path = "rules[" + index + "]";
-                Object value = rulesJson.opt(index);
-                if (!(value instanceof JSONObject)) {
-                    throw malformed(path + " must be an object");
-                }
-                rules.add(readRule((JSONObject) value, path, schemaVersion));
-            }
-
-            int decodedSchema = schemaVersion == ResidencyPolicyDocument.LEGACY_SCHEMA_VERSION
-                    ? ResidencyPolicyDocument.CURRENT_SCHEMA_VERSION
-                    : schemaVersion;
-            ResidencyPolicyDocument document = new ResidencyPolicyDocument(
-                    decodedSchema, policyRevision, enabled, defaultMode, rules);
-            return validator.validate(document);
+            return decode((JSONObject) rootValue);
         } catch (JSONException exception) {
             throw new ResidencyPolicyCodecException("Malformed residency policy JSON", exception);
         }
+    }
+
+    /** Decodes, validates and canonicalizes one already-parsed policy object. */
+    public ResidencyPolicyDocument decode(JSONObject root) {
+        Objects.requireNonNull(root, "root");
+        int schemaVersion = requireInt(root, "schemaVersion", "schemaVersion");
+        long policyRevision = requireLong(root, "policyRevision", "policyRevision");
+        boolean enabled = requireBoolean(root, "enabled", "enabled");
+        ResidencyMode defaultMode = requireEnum(
+                root, "defaultNewRuleMode", "defaultNewRuleMode", ResidencyMode.class);
+        JSONArray rulesJson = requireArray(root, "rules", "rules");
+
+        List<AppResidencyPolicy> rules = new ArrayList<>(rulesJson.length());
+        for (int index = 0; index < rulesJson.length(); index++) {
+            String path = "rules[" + index + "]";
+            Object value = rulesJson.opt(index);
+            if (!(value instanceof JSONObject)) {
+                throw malformed(path + " must be an object");
+            }
+            rules.add(readRule((JSONObject) value, path, schemaVersion));
+        }
+
+        int decodedSchema = schemaVersion == ResidencyPolicyDocument.LEGACY_SCHEMA_VERSION
+                ? ResidencyPolicyDocument.CURRENT_SCHEMA_VERSION
+                : schemaVersion;
+        ResidencyPolicyDocument document = new ResidencyPolicyDocument(
+                decodedSchema, policyRevision, enabled, defaultMode, rules);
+        return validator.validate(document);
     }
 
     private static void writeDocument(StringBuilder json, ResidencyPolicyDocument document) {

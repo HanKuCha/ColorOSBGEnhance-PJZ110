@@ -55,8 +55,11 @@ public final class ResidencyPresetsTest {
         assertAllKillPathsProtected(policy);
         assertAllFreezeSources(policy, false);
         assertTrue(policy.freezePolicy().fullExemption());
-        assertTrue(policy.freezePolicy().coreExemption());
-        assertTrue(policy.freezePolicy().lcdOnExemption());
+        assertFalse(policy.freezePolicy().coreExemption());
+        assertFalse(policy.freezePolicy().lcdOnExemption());
+        assertEquals(
+                ResidencySectionPresets.FreezePreset.NEVER_FREEZE,
+                ResidencySectionPresets.matchFreezePolicy(policy.freezePolicy()));
         assertEquals(RefreezeMode.DISABLED, policy.refreezePolicy().mode());
     }
 

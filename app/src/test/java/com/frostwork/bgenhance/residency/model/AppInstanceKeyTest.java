@@ -35,6 +35,10 @@ public final class AppInstanceKeyTest {
         assertThrows(IllegalArgumentException.class, () -> AppInstanceKey.fromUid(PACKAGE_NAME, -1));
         assertThrows(IllegalArgumentException.class,
                 () -> AppInstanceKey.decode(PACKAGE_NAME + "\u0000" + "0"));
+        assertThrows(IllegalArgumentException.class,
+                () -> AppInstanceKey.decode(PACKAGE_NAME + "\u0000" + "01"));
+        assertThrows(IllegalArgumentException.class,
+                () -> AppInstanceKey.decode(PACKAGE_NAME + "\u0000" + "\u0661\u0660"));
     }
 
     @Test

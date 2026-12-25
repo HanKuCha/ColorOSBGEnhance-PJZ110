@@ -46,8 +46,8 @@ public final class ResidencyPresets {
                 return policy(packageName, userId, mode, KillPolicy.all(), lowPowerFreeze,
                         lowPowerWake, ResourcePolicy.followSystem(), lowPowerRefreeze);
             case ACTIVE:
-                FreezePolicy activeFreeze = new FreezePolicy(
-                        false, false, false, false, false, 0L, 0L, true, true, true);
+                FreezePolicy activeFreeze = ResidencySectionPresets.freezePolicy(
+                        ResidencySectionPresets.FreezePreset.NEVER_FREEZE);
                 return policy(packageName, userId, mode, KillPolicy.all(), activeFreeze,
                         WakePolicy.allowAll(), ResourcePolicy.followSystem(),
                         new RefreezePolicy(RefreezeMode.DISABLED, 0L, 0L, 0L, 0L, 0L, 0L, 0L));
