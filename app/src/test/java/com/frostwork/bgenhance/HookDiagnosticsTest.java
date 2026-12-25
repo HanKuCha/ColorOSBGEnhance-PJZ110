@@ -876,6 +876,111 @@ public final class HookDiagnosticsTest {
                 FeatureIds.HANS_RESOURCE, -1, 10001, "pkg", "", "private:text")));
     }
 
+    @Test
+    public void permanentPayloadRejectionDropsPoisonedBatchInsteadOfDeadlocking()
+            throws Exception {
+        setEpoch(EPOCH);
+        provider.enqueue(request -> {
+            Bundle rejected = baseResponse(false, EPOCH);
+            rejected.putString(BridgeContract.EXTRA_ERROR, "invalid_event");
+            rejected.putInt(BridgeContract.EXTRA_ACCEPTED_ITEMS, 0);
+            rejected.putInt(BridgeContract.EXTRA_DROPPED_ITEMS, parse(request).size());
+            return rejected;
+        });
+        provider.enqueue(request -> acceptedAck(request, EPOCH));
+        HookDiagnostics.recordEventFromLockedPath(event(1), DiagnosticsResult.PASSED);
+
+        flushSnapshot();
+
+        assertNull(staticValue(HookDiagnostics.class, "sInFlight"));
+        assertEquals(0, pendingItemCount());
+        assertEquals("invalid_event", transportError());
+
+        HookDiagnostics.recordEventFromLockedPath(event(2), DiagnosticsResult.PASSED);
+        flushSnapshot();
+        assertEquals(2, provider.requests.size());
+        assertEquals(0, pendingItemCount());
+        assertEquals(1L, nextBatchSequence());
+    }
+
+    @Test
+    public void wireBundleTooLargeShrinksBatchInsteadOfDeadlocking() throws Exception {
+        setEpoch(EPOCH);
+        for (int index = 0; index < 8; index++) {
+            HookDiagnostics.recordEventFromLockedPath(event(index), DiagnosticsResult.PASSED);
+        }
+        provider.enqueue(request -> {
+            Bundle rejected = baseResponse(false, EPOCH);
+            rejected.putString(BridgeContract.EXTRA_ERROR, "wire_bundle_too_large");
+            rejected.putInt(BridgeContract.EXTRA_ACCEPTED_ITEMS, 0);
+            rejected.putInt(BridgeContract.EXTRA_DROPPED_ITEMS, parse(request).size());
+            return rejected;
+        });
+        provider.enqueue(request -> acceptedAck(request, EPOCH));
+        provider.enqueue(request -> acceptedAck(request, EPOCH));
+
+        flushSnapshot();
+        assertNull(staticValue(HookDiagnostics.class, "sInFlight"));
+        assertEquals(16, pendingItemCount());
+
+        flushSnapshot();
+        assertEquals(8, pendingItemCount());
+        flushSnapshot();
+        assertEquals(0, pendingItemCount());
+        assertEquals(3, provider.requests.size());
+        assertEquals(DiagnosticsWireParser.MAX_WIRE_ITEMS,
+                ((Integer) staticValue(HookDiagnostics.class, "sDynamicMaxItems")).intValue());
+    }
+
+    @Test
+    public void idleProbeBacksOffWhenNothingIsPending() throws Exception {
+        setEpoch(EPOCH);
+        runScheduledFlush();
+        assertScheduledNear(TimeUnit.SECONDS.toMillis(5L));
+
+        runScheduledFlush();
+        assertScheduledNear(TimeUnit.SECONDS.toMillis(10L));
+
+        runScheduledFlush();
+        assertScheduledNear(TimeUnit.SECONDS.toMillis(20L));
+    }
+
+    @Test
+    public void stickyTimestampsClampFutureClockRollbackAndSanitizeControlChars()
+            throws Exception {
+        long future = System.currentTimeMillis() + TimeUnit.HOURS.toMillis(2L);
+        @SuppressWarnings("unchecked")
+        Map<String, Long> featureUpdatedAt = (Map<String, Long>) staticValue(
+                HookDiagnostics.class, "FEATURE_UPDATED_AT");
+        @SuppressWarnings("unchecked")
+        Map<String, String> featureStatuses = (Map<String, String>) staticValue(
+                HookDiagnostics.class, "FEATURE_STATUSES");
+        featureStatuses.put(HookTargetIds.OGUARD_KILL, "INSTALLED:2");
+        featureUpdatedAt.put(HookTargetIds.OGUARD_KILL, future);
+
+        long nowBefore = System.currentTimeMillis() + 5_000L;
+        List<DiagnosticsHookState> states = stickyStates("system_server");
+        assertEquals(1, states.size());
+        assertTrue(states.get(0).updatedAt <= nowBefore);
+
+        setEpoch(EPOCH);
+        provider.enqueue(request -> acceptedAck(request, EPOCH));
+        HookDiagnostics.recordEventFromLockedPath(
+                new HookEvent(
+                        FeatureIds.OGUARD_KILL,
+                        1,
+                        10_123,
+                        "com.example.\u0000bad pkg",
+                        "proc",
+                        "scene\uD83D"),
+                DiagnosticsResult.PASSED);
+        flushSnapshot();
+        assertEquals(1, provider.requests.size());
+        DiagnosticsWriteBatch parsed = parse(provider.requests.get(0));
+        assertEquals(1, parsed.events.size());
+        assertFalse(parsed.events.get(0).packageName.contains(" "));
+    }
+
     private static HookEvent event(int index) {
         return new HookEvent(
                 FeatureIds.OGUARD_KILL,

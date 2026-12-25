@@ -56,6 +56,7 @@ public final class HookDiagnostics {
 
     private static final long PERIODIC_FLUSH_INTERVAL_MS = TimeUnit.MINUTES.toMillis(5L);
     private static final long FLUSH_PROBE_INTERVAL_MS = TimeUnit.SECONDS.toMillis(5L);
+    private static final long MAX_IDLE_PROBE_INTERVAL_MS = PERIODIC_FLUSH_INTERVAL_MS;
     private static final long INITIAL_TRANSPORT_RETRY_INTERVAL_MS =
             TimeUnit.SECONDS.toMillis(15L);
     private static final long MAX_TRANSPORT_RETRY_INTERVAL_MS =
@@ -68,6 +69,7 @@ public final class HookDiagnostics {
     private static final int MAX_PENDING_NORMALIZED_EVENTS = 2_048;
     private static final int MAX_OUTBOX_CAS_ATTEMPTS = 32;
     private static final int MAX_STICKY_STATES = 64;
+    private static final int TARGET_WIRE_ESTIMATED_BYTES = 262_144;
     private static final Object FLUSH_SCHEDULE_LOCK = new Object();
     private static final AtomicReference<OutboxState> OUTBOX =
             new AtomicReference<>(new OutboxState());
@@ -102,6 +104,8 @@ public final class HookDiagnostics {
     private static volatile String sTransportError = "";
     private static volatile long sTransportRetryDelayMs = INITIAL_TRANSPORT_RETRY_INTERVAL_MS;
     private static volatile long sTransportRetryNotBeforeNanos;
+    private static volatile long sIdleProbeDelayMs = FLUSH_PROBE_INTERVAL_MS;
+    private static volatile int sDynamicMaxItems = DiagnosticsWireParser.MAX_WIRE_ITEMS;
     private static volatile long sLastEventBatchAt = SystemClock.elapsedRealtime();
     private static volatile boolean sDrainContinuationPending;
     private static volatile long sLastTransportLogAt;
@@ -182,8 +186,19 @@ public final class HookDiagnostics {
         sTransportError = "";
         sTransportRetryDelayMs = INITIAL_TRANSPORT_RETRY_INTERVAL_MS;
         sTransportRetryNotBeforeNanos = 0L;
+        sIdleProbeDelayMs = FLUSH_PROBE_INTERVAL_MS;
+        sDynamicMaxItems = DiagnosticsWireParser.MAX_WIRE_ITEMS;
         sDrainContinuationPending = false;
         sLastTransportLogAt = 0L;
+    }
+
+    static void onDiagnosticsContextReady() {
+        if (SHUTDOWN.get()) return;
+        resetTransportRetryDelay();
+        sIdleProbeDelayMs = FLUSH_PROBE_INTERVAL_MS;
+        if (hasPendingData()) {
+            scheduleFlush(0L);
+        }
     }
 
     public static void reportProcess(String stage, Throwable error) {
@@ -411,6 +426,9 @@ public final class HookDiagnostics {
     private static void scheduleFlush(long delayMs) {
         if (SHUTDOWN.get()) return;
         long boundedDelayMs = Math.max(0L, delayMs);
+        if (boundedDelayMs == 0L) {
+            sIdleProbeDelayMs = FLUSH_PROBE_INTERVAL_MS;
+        }
         synchronized (FLUSH_SCHEDULE_LOCK) {
             if (SHUTDOWN.get()) return;
             ScheduledThreadPoolExecutor executor = EXECUTOR;
@@ -418,12 +436,18 @@ public final class HookDiagnostics {
             long nowNanos = System.nanoTime();
             long deadlineNanos = nowNanos + TimeUnit.MILLISECONDS.toNanos(boundedDelayMs);
             long retryNotBefore = sTransportRetryNotBeforeNanos;
-            if (retryNotBefore > deadlineNanos) deadlineNanos = retryNotBefore;
+            boolean backoffActive = retryNotBefore != 0L && (retryNotBefore - nowNanos) > 0L;
+            if (backoffActive && (retryNotBefore - deadlineNanos) > 0L) {
+                deadlineNanos = retryNotBefore;
+            }
             ScheduledFuture<?> scheduled = sScheduledFlush;
             if (scheduled != null && !scheduled.isDone()) {
-                boolean violatesBackoff = retryNotBefore > nowNanos
-                        && sScheduledFlushDeadlineNanos < retryNotBefore;
-                if (!violatesBackoff && sScheduledFlushDeadlineNanos <= deadlineNanos) return;
+                boolean violatesBackoff = backoffActive
+                        && (retryNotBefore - sScheduledFlushDeadlineNanos) > 0L;
+                if (!violatesBackoff
+                        && (sScheduledFlushDeadlineNanos - deadlineNanos) <= 0L) {
+                    return;
+                }
                 if (!scheduled.cancel(false)) return;
             }
             try {
@@ -456,15 +480,31 @@ public final class HookDiagnostics {
                 return;
             }
             if (!shouldAttemptProvider()) {
-                scheduleFlush(FLUSH_PROBE_INTERVAL_MS);
+                if (!hasPendingData()) {
+                    long delay = nextIdleProbeDelay();
+                    scheduleFlush(delay);
+                } else {
+                    sIdleProbeDelayMs = FLUSH_PROBE_INTERVAL_MS;
+                    scheduleFlush(FLUSH_PROBE_INTERVAL_MS);
+                }
                 return;
             }
+            sIdleProbeDelayMs = FLUSH_PROBE_INTERVAL_MS;
             sDrainContinuationPending = false;
             drainPendingBatchesAndReschedule();
         } catch (Throwable error) {
             logTransportFailure("scheduled_flush", error);
             scheduleTransportRetry();
         }
+    }
+
+    private static long nextIdleProbeDelay() {
+        long current = sIdleProbeDelayMs;
+        long next = current >= MAX_IDLE_PROBE_INTERVAL_MS / 2L
+                ? MAX_IDLE_PROBE_INTERVAL_MS
+                : Math.max(FLUSH_PROBE_INTERVAL_MS, current * 2L);
+        sIdleProbeDelayMs = next;
+        return current;
     }
 
     private static void drainPendingBatchesAndReschedule() {
@@ -536,14 +576,19 @@ public final class HookDiagnostics {
 
     private static void scheduleTransportRetry() {
         long delayMs = nextTransportRetryDelay();
-        sTransportRetryNotBeforeNanos = System.nanoTime()
-                + TimeUnit.MILLISECONDS.toNanos(delayMs);
+        long target = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMs);
+        sTransportRetryNotBeforeNanos = target == 0L ? 1L : target;
         scheduleFlush(delayMs);
     }
 
     private static long transportRetryDelayRemainingMs() {
-        long remainingNanos = sTransportRetryNotBeforeNanos - System.nanoTime();
-        if (remainingNanos <= 0L) return 0L;
+        long retryNotBefore = sTransportRetryNotBeforeNanos;
+        if (retryNotBefore == 0L) return 0L;
+        long remainingNanos = retryNotBefore - System.nanoTime();
+        if (remainingNanos <= 0L) {
+            sTransportRetryNotBeforeNanos = 0L;
+            return 0L;
+        }
         return Math.max(1L, TimeUnit.NANOSECONDS.toMillis(remainingNanos));
     }
 
@@ -573,9 +618,15 @@ public final class HookDiagnostics {
         boolean includeSticky = stickyGeneration > REPORTED_STICKY_GENERATION.get();
         List<DiagnosticsHookState> states = includeSticky
                 ? stickyStates(processId) : Collections.emptyList();
-        int itemCapacity = Math.max(0, DiagnosticsWireParser.MAX_WIRE_ITEMS - states.size());
+        int maxTotal = Math.max(1, Math.min(
+                DiagnosticsWireParser.MAX_WIRE_ITEMS, sDynamicMaxItems));
+        if (states.size() > maxTotal) {
+            states = states.subList(0, maxTotal);
+            includeSticky = false;
+        }
+        int itemCapacity = Math.max(0, maxTotal - states.size());
         OutboxState outbox = OUTBOX.get();
-        Snapshot snapshot = outbox.snapshot(itemCapacity);
+        Snapshot snapshot = outbox.snapshot(itemCapacity, TARGET_WIRE_ESTIMATED_BYTES);
         if (snapshot.isEmpty() && states.isEmpty()) return null;
 
         DiagnosticsWriteBatch.Builder batch = DiagnosticsWriteBatch.builder()
@@ -639,9 +690,21 @@ public final class HookDiagnostics {
                 == inFlight.itemCount
                 && response.getInt(BridgeContract.EXTRA_DROPPED_ITEMS, 0) == 0;
         if (!accepted) {
-            sTransportError = stableId(
+            String error = stableId(
                     response.getString(BridgeContract.EXTRA_ERROR, "bridge_rejected"),
                     "bridge_rejected");
+            sTransportError = error;
+            if ("wire_bundle_too_large".equals(error) && inFlight.itemCount > 1) {
+                sDynamicMaxItems = Math.max(1, inFlight.itemCount / 2);
+                sInFlight = null;
+            } else if (isPermanentPayloadError(error)) {
+                inFlight.outbox.commit(inFlight.snapshot);
+                if (inFlight.stickyGeneration >= 0L) {
+                    REPORTED_STICKY_GENERATION.accumulateAndGet(
+                            inFlight.stickyGeneration, Math::max);
+                }
+                sInFlight = null;
+            }
             return;
         }
         inFlight.outbox.commit(inFlight.snapshot);
@@ -649,9 +712,30 @@ public final class HookDiagnostics {
             REPORTED_STICKY_GENERATION.accumulateAndGet(
                     inFlight.stickyGeneration, Math::max);
         }
+        sDynamicMaxItems = DiagnosticsWireParser.MAX_WIRE_ITEMS;
         sNextBatchSequence = inFlight.sequence + 1L;
         sInFlight = null;
         sTransportError = "";
+    }
+
+    private static boolean isPermanentPayloadError(String error) {
+        return "wire_bundle_too_large".equals(error)
+                || "wire_item_too_large".equals(error)
+                || "too_many_wire_items".equals(error)
+                || "invalid_batch_identity".equals(error)
+                || "invalid_provider_payload".equals(error)
+                || "invalid_raw_hit".equals(error)
+                || "invalid_event".equals(error)
+                || "invalid_hook_state".equals(error)
+                || "invalid_legacy_delta".equals(error)
+                || "invalid_legacy_event".equals(error)
+                || "payload_hash_mismatch".equals(error)
+                || "empty_batch".equals(error)
+                || "mixed_counting_modes".equals(error)
+                || "obsolete_counting_switch".equals(error)
+                || "unsupported_wire_version".equals(error)
+                || "missing_extras".equals(error)
+                || "sender_identity_mismatch".equals(error);
     }
 
     private static boolean refreshBridgeState() {
@@ -714,6 +798,8 @@ public final class HookDiagnostics {
         REPORTED_STICKY_GENERATION.set(-1L);
         sDrainContinuationPending = false;
         sTransportError = "";
+        sIdleProbeDelayMs = FLUSH_PROBE_INTERVAL_MS;
+        sDynamicMaxItems = DiagnosticsWireParser.MAX_WIRE_ITEMS;
     }
 
     private static Bundle callProvider(String method, Bundle extras) {
@@ -744,16 +830,19 @@ public final class HookDiagnostics {
 
     private static List<DiagnosticsHookState> stickyStates(String processId) {
         ArrayList<DiagnosticsHookState> values = new ArrayList<>();
+        long now = System.currentTimeMillis();
         String stage = PROCESS_STAGES.get(processId);
         if (stage != null) {
+            String processError = PROCESS_ERRORS.getOrDefault(processId, "");
+            if (processError.isEmpty()) processError = sTransportError;
             values.add(DiagnosticsHookState.builder()
                     .processId(processId)
                     .hookTargetId(DiagnosticsTargetIds.RUNTIME_PROCESS)
                     .installStatus(stage)
                     .bootId(BOOT_ID)
-                    .lastError(PROCESS_ERRORS.getOrDefault(processId, sTransportError))
-                    .updatedAt(PROCESS_UPDATED_AT.getOrDefault(
-                            processId, System.currentTimeMillis()))
+                    .lastError(processError)
+                    .updatedAt(clampedStickyTimestamp(
+                            PROCESS_UPDATED_AT.getOrDefault(processId, now), now))
                     .build());
         }
         IdentityReportState identity = CURRENT_IDENTITY_REPORT.get();
@@ -766,7 +855,7 @@ public final class HookDiagnostics {
                     .configRevision(identity.configRevision)
                     .policyRevision(identity.policyRevision)
                     .lastError(identity.error)
-                    .updatedAt(identity.updatedAt)
+                    .updatedAt(clampedStickyTimestamp(identity.updatedAt, now))
                     .build());
         }
         ConfigReportState config = CURRENT_CONFIG_REPORT.get();
@@ -778,8 +867,8 @@ public final class HookDiagnostics {
                     .bootId(BOOT_ID)
                     .configRevision(config.revision)
                     .lastError(config.error)
-                    .updatedAt(sConfigUpdatedAt > 0L
-                            ? sConfigUpdatedAt : System.currentTimeMillis())
+                    .updatedAt(clampedStickyTimestamp(
+                            sConfigUpdatedAt > 0L ? sConfigUpdatedAt : now, now))
                     .build());
         }
         ArrayList<String> targets = new ArrayList<>(FEATURE_STATUSES.keySet());
@@ -794,11 +883,16 @@ public final class HookDiagnostics {
                     .bootId(BOOT_ID)
                     .configRevision(HookConfig.revision())
                     .lastError("")
-                    .updatedAt(FEATURE_UPDATED_AT.getOrDefault(
-                            target, System.currentTimeMillis()))
+                    .updatedAt(clampedStickyTimestamp(
+                            FEATURE_UPDATED_AT.getOrDefault(target, now), now))
                     .build());
         }
         return values;
+    }
+
+    private static long clampedStickyTimestamp(long stored, long now) {
+        if (stored <= 0L) return now;
+        return Math.min(stored, now);
     }
 
     private static String currentProcessId() {
@@ -888,6 +982,14 @@ public final class HookDiagnostics {
 
     private static String featureForHookTarget(String target) {
         if (HookTargetIds.ATHENA_PERIODIC.equals(target)) return FeatureIds.ATHENA_PERIODIC;
+        if (HookTargetIds.ATHENA_ONEKEY_BG.equals(target)) return FeatureIds.ATHENA_ONEKEY_BG;
+        if (HookTargetIds.ATHENA_DEEP_CLEAR.equals(target)) return FeatureIds.ATHENA_DEEP_CLEAR;
+        if (HookTargetIds.ATHENA_AI_BATTERY_CLEAR.equals(target)) {
+            return FeatureIds.ATHENA_AI_BATTERY_CLEAR;
+        }
+        if (HookTargetIds.ATHENA_EXTERNAL_CLEAR.equals(target)) {
+            return FeatureIds.ATHENA_EXTERNAL_CLEAR;
+        }
         if (HookTargetIds.OGUARD_KILL.equals(target)) return FeatureIds.OGUARD_KILL;
         if (HookTargetIds.OGUARD_FORCE_STOP.equals(target)) return FeatureIds.OGUARD_FORCE_STOP;
         if (HookTargetIds.TOURNAMENT.equals(target)) return FeatureIds.TOURNAMENT;
@@ -895,6 +997,7 @@ public final class HookDiagnostics {
         if (HookTargetIds.OSENSE_PROCESS_KILL.equals(target)) return FeatureIds.OSENSE_PER_PROCESS;
         if (HookTargetIds.HANS_FREEZE_DISPATCH.equals(target)
                 || HookTargetIds.HANS_FAST_FREEZE_DISPATCH.equals(target)) return FeatureIds.HANS;
+        if (HookTargetIds.ANDROID_FREEZE.equals(target)) return FeatureIds.ANDROID_FREEZE;
         if (HookTargetIds.HANS_WAKE_DISPATCH.equals(target)
                 || HookTargetIds.ALARM_WAKE_DELIVERY.equals(target)) return FeatureIds.HANS_WAKE;
         if (HookTargetIds.HANS_RESOURCE_DISPATCH.equals(target)) return FeatureIds.HANS_RESOURCE;
@@ -934,6 +1037,14 @@ public final class HookDiagnostics {
         }
         String feature = event.feature;
         if (FeatureIds.ATHENA_PERIODIC.equals(feature)) return HookTargetIds.ATHENA_PERIODIC;
+        if (FeatureIds.ATHENA_ONEKEY_BG.equals(feature)) return HookTargetIds.ATHENA_ONEKEY_BG;
+        if (FeatureIds.ATHENA_DEEP_CLEAR.equals(feature)) return HookTargetIds.ATHENA_DEEP_CLEAR;
+        if (FeatureIds.ATHENA_AI_BATTERY_CLEAR.equals(feature)) {
+            return HookTargetIds.ATHENA_AI_BATTERY_CLEAR;
+        }
+        if (FeatureIds.ATHENA_EXTERNAL_CLEAR.equals(feature)) {
+            return HookTargetIds.ATHENA_EXTERNAL_CLEAR;
+        }
         if (FeatureIds.OGUARD_KILL.equals(feature)) return HookTargetIds.OGUARD_KILL;
         if (FeatureIds.OGUARD_FORCE_STOP.equals(feature)) return HookTargetIds.OGUARD_FORCE_STOP;
         if (FeatureIds.FAST_CAMERA_START.equals(feature)
@@ -962,6 +1073,9 @@ public final class HookDiagnostics {
         }
         if (FeatureIds.SUPER_FREEZE.equals(feature)) {
             return HookTargetIds.HANS_FREEZE_DISPATCH;
+        }
+        if (FeatureIds.ANDROID_FREEZE.equals(feature)) {
+            return HookTargetIds.ANDROID_FREEZE;
         }
         if (FeatureIds.HANS_FREEZE_TIMING.equals(feature)) {
             return HookTargetIds.HANS_R_TO_M_TIMING;
@@ -1155,8 +1269,9 @@ public final class HookDiagnostics {
             return rawHitCount.get() + eventCount.get();
         }
 
-        private Snapshot snapshot(int limit) {
+        private Snapshot snapshot(int limit, int byteBudget) {
             if (limit <= 0) return Snapshot.empty();
+            long cutoff = minimumRecordedAtElapsedNanos.get();
             int rawPending = Math.min(rawHitCount.get(), limit);
             int eventPending = Math.min(eventCount.get(), limit);
             int rawLimit = Math.min(rawPending, (limit + 1) / 2);
@@ -1166,9 +1281,10 @@ public final class HookDiagnostics {
             rawLimit += extraRaw;
             remaining -= extraRaw;
             eventLimit += Math.min(Math.max(0, eventPending - eventLimit), remaining);
+            int[] budget = new int[] {Math.max(4_096, byteBudget)};
             return new Snapshot(
-                    snapshotQueue(rawHits, rawLimit),
-                    snapshotQueue(events, eventLimit));
+                    snapshotQueue(rawHits, rawHitCount, rawLimit, cutoff, budget),
+                    snapshotQueue(events, eventCount, eventLimit, cutoff, budget));
         }
 
         private void commit(Snapshot snapshot) {
@@ -1196,6 +1312,10 @@ public final class HookDiagnostics {
                 ConcurrentLinkedQueue<OutboxItem<T>> queue,
                 AtomicInteger count,
                 OutboxItem<T> item) {
+            if (item.recordedAtElapsedNanos <= minimumRecordedAtElapsedNanos.get()) {
+                count.decrementAndGet();
+                return OfferResult.STALE_CUTOFF;
+            }
             try {
                 if (!queue.offer(item)) {
                     count.decrementAndGet();
@@ -1213,14 +1333,38 @@ public final class HookDiagnostics {
         }
 
         private static <T> List<OutboxItem<T>> snapshotQueue(
-                ConcurrentLinkedQueue<OutboxItem<T>> queue, int limit) {
+                ConcurrentLinkedQueue<OutboxItem<T>> queue,
+                AtomicInteger count,
+                int limit,
+                long cutoffElapsedNanos,
+                int[] remainingBytes) {
             if (limit <= 0) return Collections.emptyList();
             ArrayList<OutboxItem<T>> values = new ArrayList<>(limit);
             for (OutboxItem<T> value : queue) {
-                if (values.size() >= limit) break;
+                if (value.recordedAtElapsedNanos <= cutoffElapsedNanos) {
+                    if (queue.remove(value)) count.decrementAndGet();
+                    continue;
+                }
+                int est = estimateItemBytes(value.value);
+                if (!values.isEmpty() && est > remainingBytes[0]) break;
+                remainingBytes[0] -= est;
                 values.add(value);
+                if (values.size() >= limit) break;
             }
             return values;
+        }
+
+        private static int estimateItemBytes(Object item) {
+            if (item instanceof RawHookHit) {
+                RawHookHit hit = (RawHookHit) item;
+                return 320 + (hit.errorCode.length() * 2);
+            }
+            if (item instanceof NormalizedDiagnosticsEvent) {
+                NormalizedDiagnosticsEvent ev = (NormalizedDiagnosticsEvent) item;
+                return 512 + ((ev.packageName.length() + ev.scene.length()
+                        + ev.failOpenReason.length() + ev.eventToken.length()) * 2);
+            }
+            return 512;
         }
 
         private static <T> void commitQueue(

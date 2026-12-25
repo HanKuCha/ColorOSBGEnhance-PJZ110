@@ -13,9 +13,9 @@ import org.junit.Test;
 
 public final class DiagnosticsBehaviorClassifierTest {
     @Test
-    public void allTwentyFiveFeaturesMapToTheSixKnownBehaviors() {
-        assertEquals(25, FeatureIds.all().size());
-        assertEquals(25, new LinkedHashSet<>(FeatureIds.all()).size());
+    public void allFeaturesMapToTheSixKnownBehaviors() {
+        assertEquals(30, FeatureIds.all().size());
+        assertEquals(30, new LinkedHashSet<>(FeatureIds.all()).size());
         Set<String> mappedBehaviors = new LinkedHashSet<>();
 
         for (String featureId : FeatureIds.all()) {
@@ -43,6 +43,10 @@ public final class DiagnosticsBehaviorClassifierTest {
         LinkedHashMap<String, String> expected = new LinkedHashMap<>();
         add(expected, DiagnosticsBehaviorClassifier.KILL,
                 FeatureIds.ATHENA_PERIODIC,
+                FeatureIds.ATHENA_ONEKEY_BG,
+                FeatureIds.ATHENA_DEEP_CLEAR,
+                FeatureIds.ATHENA_AI_BATTERY_CLEAR,
+                FeatureIds.ATHENA_EXTERNAL_CLEAR,
                 FeatureIds.OGUARD_KILL,
                 FeatureIds.OGUARD_FORCE_STOP,
                 FeatureIds.FAST_CAMERA_START,
@@ -63,7 +67,8 @@ public final class DiagnosticsBehaviorClassifierTest {
                 FeatureIds.HANS,
                 FeatureIds.HANS_FREEZE_TIMING,
                 FeatureIds.HANS_FREEZE_EXEMPTION,
-                FeatureIds.SUPER_FREEZE);
+                FeatureIds.SUPER_FREEZE,
+                FeatureIds.ANDROID_FREEZE);
         add(expected, DiagnosticsBehaviorClassifier.WAKE, FeatureIds.HANS_WAKE);
         add(expected, DiagnosticsBehaviorClassifier.RESOURCE, FeatureIds.HANS_RESOURCE);
         add(expected, DiagnosticsBehaviorClassifier.REFREEZE, FeatureIds.HANS_REFREEZE);

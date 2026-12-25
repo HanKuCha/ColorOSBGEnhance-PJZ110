@@ -185,7 +185,12 @@ public final class HookConfig {
         sContext = resolverContext;
         HookDiagnostics.cacheModuleUid(resolverContext);
         try {
-            sResolver = resolverContext.getContentResolver();
+            ContentResolver previous = sResolver;
+            ContentResolver resolved = resolverContext.getContentResolver();
+            sResolver = resolved;
+            if (previous == null && resolved != null) {
+                HookDiagnostics.onDiagnosticsContextReady();
+            }
         } catch (Throwable t) {
             Log.w(ModuleSettings.TAG, "diagnostics context attach failed", t);
         }

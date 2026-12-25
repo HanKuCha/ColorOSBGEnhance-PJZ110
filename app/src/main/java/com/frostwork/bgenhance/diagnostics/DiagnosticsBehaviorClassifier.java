@@ -29,6 +29,10 @@ public final class DiagnosticsBehaviorClassifier {
         LinkedHashMap<String, String> values = new LinkedHashMap<>();
         register(values, KILL,
                 FeatureIds.ATHENA_PERIODIC,
+                FeatureIds.ATHENA_ONEKEY_BG,
+                FeatureIds.ATHENA_DEEP_CLEAR,
+                FeatureIds.ATHENA_AI_BATTERY_CLEAR,
+                FeatureIds.ATHENA_EXTERNAL_CLEAR,
                 FeatureIds.OGUARD_KILL,
                 FeatureIds.OGUARD_FORCE_STOP,
                 FeatureIds.FAST_CAMERA_START,
@@ -49,7 +53,8 @@ public final class DiagnosticsBehaviorClassifier {
                 FeatureIds.HANS,
                 FeatureIds.HANS_FREEZE_TIMING,
                 FeatureIds.HANS_FREEZE_EXEMPTION,
-                FeatureIds.SUPER_FREEZE);
+                FeatureIds.SUPER_FREEZE,
+                FeatureIds.ANDROID_FREEZE);
         register(values, WAKE, FeatureIds.HANS_WAKE);
         register(values, RESOURCE, FeatureIds.HANS_RESOURCE);
         register(values, REFREEZE, FeatureIds.HANS_REFREEZE);

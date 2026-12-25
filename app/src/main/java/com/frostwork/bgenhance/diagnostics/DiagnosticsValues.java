@@ -13,11 +13,11 @@ final class DiagnosticsValues {
     private DiagnosticsValues() {}
 
     static String id(String value) {
-        return text(value, MAX_ID_LENGTH);
+        return strictNoWhitespace(value, MAX_ID_LENGTH);
     }
 
     static String packageName(String value) {
-        return text(value, MAX_PACKAGE_LENGTH);
+        return strictNoWhitespace(value, MAX_PACKAGE_LENGTH);
     }
 
     static String text(String value) {
@@ -28,13 +28,41 @@ final class DiagnosticsValues {
         return text(value, MAX_ERROR_LENGTH);
     }
 
+    private static String strictNoWhitespace(String value, int maxLength) {
+        String normalized = text(value, maxLength);
+        if (normalized.isEmpty()) return "";
+        StringBuilder out = null;
+        for (int i = 0; i < normalized.length(); i++) {
+            char current = normalized.charAt(i);
+            if (Character.isWhitespace(current)) {
+                if (out == null) {
+                    out = new StringBuilder(normalized.length());
+                    out.append(normalized, 0, i);
+                }
+                out.append('_');
+            } else if (out != null) {
+                out.append(current);
+            }
+        }
+        return out == null ? normalized : out.toString();
+    }
+
     static String text(String value, int maxLength) {
-        if (value == null || value.isEmpty()) return "";
-        int length = Math.min(value.length(), maxLength);
-        StringBuilder out = new StringBuilder(length);
-        for (int i = 0; i < length; i++) {
+        if (value == null || value.isEmpty() || maxLength <= 0) return "";
+        int limit = Math.min(value.length(), maxLength);
+        StringBuilder out = new StringBuilder(limit);
+        for (int i = 0; i < limit; i++) {
             char current = value.charAt(i);
-            if (current == 0 || (Character.isISOControl(current)
+            if (Character.isHighSurrogate(current)) {
+                if (i + 1 < limit && Character.isLowSurrogate(value.charAt(i + 1))) {
+                    out.append(current).append(value.charAt(i + 1));
+                    i++;
+                } else {
+                    out.append(' ');
+                }
+            } else if (Character.isLowSurrogate(current)) {
+                out.append(' ');
+            } else if (current == 0 || (Character.isISOControl(current)
                     && current != '\t' && current != '\n')) {
                 out.append(' ');
             } else {
