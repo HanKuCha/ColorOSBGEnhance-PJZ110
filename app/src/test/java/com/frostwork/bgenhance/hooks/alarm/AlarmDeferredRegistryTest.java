@@ -126,6 +126,25 @@ public final class AlarmDeferredRegistryTest {
         assertEquals(0, registry.sizeForTest());
     }
 
+    @Test
+    public void drainAllReturnsLiveValuesAndClearsRegistry() {
+        AlarmDeferredRegistry<String> registry = new AlarmDeferredRegistry<>(3);
+        Object liveA = new Object();
+        Object liveB = new Object();
+        Object collected = new Object();
+        assertEquals(AlarmDeferredRegistry.PutResult.ADDED, registry.putIfAbsent(liveA, "a"));
+        assertEquals(AlarmDeferredRegistry.PutResult.ADDED, registry.putIfAbsent(liveB, "b"));
+        assertEquals(AlarmDeferredRegistry.PutResult.ADDED, registry.putIfAbsent(collected, "c"));
+        assertTrue(registry.enqueueKeyForTest(collected));
+
+        java.util.List<String> drained = registry.drainAll();
+        assertEquals(2, drained.size());
+        assertTrue(drained.contains("a"));
+        assertTrue(drained.contains("b"));
+        assertEquals(0, registry.sizeForTest());
+        assertTrue(registry.drainAll().isEmpty());
+    }
+
     private static final class EqualKey {
         private int equalsCalls;
         private int hashCodeCalls;

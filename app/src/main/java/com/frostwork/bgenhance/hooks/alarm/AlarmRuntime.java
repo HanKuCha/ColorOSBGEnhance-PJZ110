@@ -20,10 +20,17 @@ public final class AlarmRuntime {
             "com.android.server.alarm.AlarmManagerService$Injector";
     private static final String HANS_MANAGER_CLASS =
             "com.android.server.am.OplusHansManager";
+    private static final String HANS_SCENE_MANAGER_CLASS =
+            "com.android.server.hans.scene.HansSceneManager";
+    private static final String HANS_DB_CONFIG_CLASS =
+            "com.android.server.hans.OplusHansDBConfig";
+    private static final String HANS_PACKAGE_CLASS =
+            "com.android.server.hans.OplusHansPackage";
     private static final String ACTIVITY_MANAGER_INTERNAL_CLASS =
             "android.app.ActivityManagerInternal";
     private static final String PENDING_INTENT_CLASS = "android.app.PendingIntent";
     private static final String WORK_SOURCE_CLASS = "android.os.WorkSource";
+    private static final int MAX_FAILURE_SUMMARY_LENGTH = 108;
 
     private AlarmRuntime() {}
 
@@ -75,7 +82,8 @@ public final class AlarmRuntime {
         entries.put(Capability.NOTE_FINISH_ACCESS, new Entry(completion.status, null));
         DriverResolution driver = resolveDriverAccess(ext, service, injector);
         entries.put(Capability.NATIVE_DRIVER_ACCESS, new Entry(driver.status, null));
-        return new CapabilityMatrix(entries, completion.access, driver.access);
+        FrozenStateAccess frozenState = resolveFrozenStateAccess(loader);
+        return new CapabilityMatrix(entries, completion.access, driver.access, frozenState);
     }
 
     public static boolean matches(Capability capability, Method method) {
@@ -216,6 +224,50 @@ public final class AlarmRuntime {
         }
     }
 
+    private static FrozenStateAccess resolveFrozenStateAccess(ClassLoader loader) {
+        ClassLookup sceneManager = load(HANS_SCENE_MANAGER_CLASS, loader);
+        if (classStatus(sceneManager) == Status.AVAILABLE) {
+            try {
+                Method getInstance = sceneManager.type.getDeclaredMethod("getInstance");
+                Method isFrozen = sceneManager.type.getDeclaredMethod("isFrozen", int.class);
+                if (Modifier.isStatic(getInstance.getModifiers())
+                        && sceneManager.type.isAssignableFrom(getInstance.getReturnType())
+                        && !Modifier.isStatic(isFrozen.getModifiers())
+                        && isFrozen.getReturnType() == boolean.class) {
+                    getInstance.setAccessible(true);
+                    isFrozen.setAccessible(true);
+                    return FrozenStateAccess.viaSceneManager(getInstance, isFrozen);
+                }
+            } catch (NoSuchMethodException | LinkageError | RuntimeException ignored) {
+                // Fall back to OplusHansDBConfig lookup.
+            }
+        }
+        ClassLookup dbConfig = load(HANS_DB_CONFIG_CLASS, loader);
+        ClassLookup hansPkg = load(HANS_PACKAGE_CLASS, loader);
+        if (classStatus(dbConfig) == Status.AVAILABLE
+                && classStatus(hansPkg) == Status.AVAILABLE) {
+            try {
+                Method getInstance = dbConfig.type.getDeclaredMethod("getInstance");
+                Method getHansPackage = dbConfig.type.getDeclaredMethod("getHansPackage", int.class);
+                Method isFrozen = hansPkg.type.getDeclaredMethod("isFrozen");
+                if (Modifier.isStatic(getInstance.getModifiers())
+                        && dbConfig.type.isAssignableFrom(getInstance.getReturnType())
+                        && !Modifier.isStatic(getHansPackage.getModifiers())
+                        && hansPkg.type.isAssignableFrom(getHansPackage.getReturnType())
+                        && !Modifier.isStatic(isFrozen.getModifiers())
+                        && isFrozen.getReturnType() == boolean.class) {
+                    getInstance.setAccessible(true);
+                    getHansPackage.setAccessible(true);
+                    isFrozen.setAccessible(true);
+                    return FrozenStateAccess.viaDbConfig(getInstance, getHansPackage, isFrozen);
+                }
+            } catch (NoSuchMethodException | LinkageError | RuntimeException ignored) {
+                // Optional on stub runtimes.
+            }
+        }
+        return null;
+    }
+
     private static Field exactInstanceField(
             Class<?> owner, String name, Class<?> expectedType)
             throws NoSuchFieldException, InvalidFieldException {
@@ -287,14 +339,17 @@ public final class AlarmRuntime {
         private final Map<Capability, Entry> entries;
         private final CompletionAccess completionAccess;
         private final DriverAccess driverAccess;
+        private final FrozenStateAccess frozenStateAccess;
 
         private CapabilityMatrix(
                 EnumMap<Capability, Entry> entries,
                 CompletionAccess completionAccess,
-                DriverAccess driverAccess) {
+                DriverAccess driverAccess,
+                FrozenStateAccess frozenStateAccess) {
             this.entries = Collections.unmodifiableMap(new EnumMap<>(entries));
             this.completionAccess = completionAccess;
             this.driverAccess = driverAccess;
+            this.frozenStateAccess = frozenStateAccess;
         }
 
         public Status status(Capability capability) {
@@ -315,6 +370,10 @@ public final class AlarmRuntime {
             return driverAccess;
         }
 
+        public FrozenStateAccess frozenStateAccessOrNull() {
+            return frozenStateAccess;
+        }
+
         public boolean allAvailable() {
             for (Capability capability : Capability.values()) {
                 if (status(capability) != Status.AVAILABLE) return false;
@@ -331,6 +390,63 @@ public final class AlarmRuntime {
                         .append(status(capability).name());
             }
             return value.toString();
+        }
+
+        public String failureSummary() {
+            StringBuilder value = new StringBuilder();
+            for (Capability capability : Capability.values()) {
+                Status st = status(capability);
+                if (st == Status.AVAILABLE) continue;
+                String part = capability.name().toLowerCase(Locale.ROOT) + '=' + st.name();
+                if (value.length() > 0) {
+                    if (value.length() + 1 + part.length() > MAX_FAILURE_SUMMARY_LENGTH) {
+                        break;
+                    }
+                    value.append(',');
+                }
+                if (part.length() > MAX_FAILURE_SUMMARY_LENGTH) {
+                    return part.substring(0, MAX_FAILURE_SUMMARY_LENGTH);
+                }
+                value.append(part);
+            }
+            return value.length() == 0 ? "OK" : value.toString();
+        }
+    }
+
+    /** Optional lock-safe HANS frozen-state lookup so unfrozen apps never lose Alarms. */
+    public static final class FrozenStateAccess {
+        private final Method getInstance;
+        private final Method lookupOrCheck;
+        private final Method packageIsFrozen;
+
+        private FrozenStateAccess(
+                Method getInstance, Method lookupOrCheck, Method packageIsFrozen) {
+            this.getInstance = getInstance;
+            this.lookupOrCheck = lookupOrCheck;
+            this.packageIsFrozen = packageIsFrozen;
+        }
+
+        private static FrozenStateAccess viaSceneManager(
+                Method getInstance, Method isFrozen) {
+            return new FrozenStateAccess(getInstance, isFrozen, null);
+        }
+
+        private static FrozenStateAccess viaDbConfig(
+                Method getInstance, Method getHansPackage, Method isFrozen) {
+            return new FrozenStateAccess(getInstance, getHansPackage, isFrozen);
+        }
+
+        public boolean isFrozen(int uid) throws ReflectiveOperationException {
+            Object manager = getInstance.invoke(null);
+            if (manager == null) return false;
+            if (packageIsFrozen == null) {
+                Object result = lookupOrCheck.invoke(manager, uid);
+                return result instanceof Boolean && ((Boolean) result).booleanValue();
+            }
+            Object hansPkg = lookupOrCheck.invoke(manager, uid);
+            if (hansPkg == null) return false;
+            Object result = packageIsFrozen.invoke(hansPkg);
+            return result instanceof Boolean && ((Boolean) result).booleanValue();
         }
     }
 

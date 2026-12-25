@@ -39,16 +39,20 @@ public final class AlarmWakeHook implements FeatureHook {
     private final WakeThrottleState throttleState;
     private final ElapsedRealtimeClock clock;
     private final AlarmDeferredRegistry<DeferredAlarm> deferred;
+    private final AlarmDeferredRegistry<Boolean> handledEarly =
+            new AlarmDeferredRegistry<>(DEFERRED_CAPACITY);
     private final WakeDiagnosticsRecorder diagnosticsRecorder;
     private final HansReplay replay;
     private final AlarmFinisher finisher;
     private final AlarmDriverProbe driverProbe;
+    private final FrozenStateChecker frozenStateChecker;
     private final ThreadLocal<AlarmStageFrame> activeAlarm = new ThreadLocal<>();
     private final ThreadLocal<Integer> replayDepth = new ThreadLocal<>();
 
     private volatile Method hansCheckMethod;
     private volatile AlarmRuntime.CompletionAccess completionAccess;
     private volatile AlarmRuntime.DriverAccess driverAccess;
+    private volatile AlarmRuntime.FrozenStateAccess frozenStateAccess;
     private volatile int driverState;
     private volatile boolean active;
 
@@ -59,6 +63,7 @@ public final class AlarmWakeHook implements FeatureHook {
                 SystemClock::elapsedRealtime,
                 new AlarmDeferredRegistry<>(DEFERRED_CAPACITY),
                 new DefaultWakeDiagnosticsRecorder(),
+                null,
                 null,
                 null,
                 null,
@@ -83,6 +88,7 @@ public final class AlarmWakeHook implements FeatureHook {
                 replay,
                 finisher,
                 extension -> true,
+                uid -> true,
                 active);
     }
 
@@ -96,6 +102,30 @@ public final class AlarmWakeHook implements FeatureHook {
             AlarmFinisher finisher,
             AlarmDriverProbe driverProbe,
             boolean active) {
+        this(
+                decisionResolver,
+                throttleState,
+                clock,
+                deferred,
+                diagnosticsRecorder,
+                replay,
+                finisher,
+                driverProbe,
+                uid -> true,
+                active);
+    }
+
+    AlarmWakeHook(
+            WakeDecisionResolver decisionResolver,
+            WakeThrottleState throttleState,
+            ElapsedRealtimeClock clock,
+            AlarmDeferredRegistry<DeferredAlarm> deferred,
+            WakeDiagnosticsRecorder diagnosticsRecorder,
+            HansReplay replay,
+            AlarmFinisher finisher,
+            AlarmDriverProbe driverProbe,
+            FrozenStateChecker frozenStateChecker,
+            boolean active) {
         this.decisionResolver = Objects.requireNonNull(
                 decisionResolver, "decisionResolver");
         this.throttleState = Objects.requireNonNull(throttleState, "throttleState");
@@ -107,6 +137,8 @@ public final class AlarmWakeHook implements FeatureHook {
         this.finisher = finisher == null ? this::invokeNoteAlarmFinish : finisher;
         this.driverProbe = driverProbe == null
                 ? this::invokeDriverProbe : driverProbe;
+        this.frozenStateChecker = frozenStateChecker == null
+                ? this::invokeFrozenCheck : frozenStateChecker;
         this.active = active;
     }
 
@@ -119,6 +151,10 @@ public final class AlarmWakeHook implements FeatureHook {
     @Override
     public void shutdown() {
         active = false;
+        for (DeferredAlarm record : deferred.drainAll()) {
+            replayQuietly(record);
+        }
+        handledEarly.drainAll();
     }
 
     @Override
@@ -127,6 +163,7 @@ public final class AlarmWakeHook implements FeatureHook {
         hansCheckMethod = null;
         completionAccess = null;
         driverAccess = null;
+        frozenStateAccess = null;
         driverState = DRIVER_UNKNOWN;
 
         AlarmRuntime.CapabilityMatrix matrix = AlarmRuntime.inspect(loader);
@@ -150,6 +187,7 @@ public final class AlarmWakeHook implements FeatureHook {
         hansCheckMethod = check;
         completionAccess = completion;
         driverAccess = driver;
+        frozenStateAccess = matrix.frozenStateAccessOrNull();
 
         int checkCount = HookUtils.hookMatching(
                 HANS_MANAGER_CLASS, loader, check::equals, this::interceptHansCheck);
@@ -173,25 +211,33 @@ public final class AlarmWakeHook implements FeatureHook {
 
     Object interceptFilter(XposedInterface.Chain chain) throws Throwable {
         if (!active) return chain.proceed();
+        Object alarm = HookUtils.objectArg(chain, 0);
         if (!nativeDriverAvailable(chain.getThisObject())) {
+            markHandledEarly(alarm);
             recordRuntimeFailOpen(unknownAlarmEvent());
             return chain.proceed();
         }
-        Object alarm = HookUtils.objectArg(chain, 0);
         AlarmObjectAdapter.Resolution resolution;
         try {
             resolution = AlarmObjectAdapter.resolve(alarm);
         } catch (Throwable error) {
+            markHandledEarly(alarm);
             recordFailOpen(unknownAlarmEvent());
             return chain.proceed();
         }
         if (!resolution.isResolved()) {
+            markHandledEarly(alarm);
             recordFailOpen(unknownAlarmEvent());
+            return chain.proceed();
+        }
+        AlarmObjectAdapter.Target target = resolution.targetOrNull();
+        if (isCoreUid(target.ownerUid())) {
+            markHandledEarly(alarm);
             return chain.proceed();
         }
 
         AlarmStageFrame previous = activeAlarm.get();
-        activeAlarm.set(new AlarmStageFrame(alarm, resolution.targetOrNull()));
+        activeAlarm.set(new AlarmStageFrame(alarm, target));
         try {
             return chain.proceed();
         } finally {
@@ -216,7 +262,14 @@ public final class AlarmWakeHook implements FeatureHook {
                 || !validAction
                 || uid != frame.target.ownerUid()
                 || !Objects.equals(packageName, frame.target.ownerPackage())) {
+            removeDeferred(frame.alarm);
+            markHandledEarly(frame.alarm);
             recordFailOpen(alarmEvent(frame.target));
+            return chain.proceed();
+        }
+        if (isCoreUid(uid) || !isUidFrozen(uid)) {
+            removeDeferred(frame.alarm);
+            markHandledEarly(frame.alarm);
             return chain.proceed();
         }
 
@@ -225,15 +278,21 @@ public final class AlarmWakeHook implements FeatureHook {
             decision = decisionResolver.decide(
                     target(frame.target), WakeSource.ALARM);
         } catch (Throwable error) {
+            removeDeferred(frame.alarm);
+            markHandledEarly(frame.alarm);
             recordFailOpen(alarmEvent(frame.target));
             return chain.proceed();
         }
         if (decision == null) {
+            removeDeferred(frame.alarm);
+            markHandledEarly(frame.alarm);
             recordFailOpen(alarmEvent(frame.target));
             return chain.proceed();
         }
 
         if (!requiresCoordination(decision)) {
+            removeDeferred(frame.alarm);
+            markHandledEarly(frame.alarm);
             recordDecision(
                     alarmEvent(frame.target),
                     decision,
@@ -247,14 +306,17 @@ public final class AlarmWakeHook implements FeatureHook {
         try {
             result = deferred.putIfAbsent(frame.alarm, record);
         } catch (Throwable error) {
+            markHandledEarly(frame.alarm);
             recordRuntimeFailOpen(alarmEvent(frame.target));
             return chain.proceed();
         }
         if (result == AlarmDeferredRegistry.PutResult.ADDED
                 || result == AlarmDeferredRegistry.PutResult.PRESENT) {
+            consumeHandledEarly(frame.alarm);
             return Boolean.FALSE;
         }
 
+        markHandledEarly(frame.alarm);
         recordRuntimeFailOpen(alarmEvent(frame.target));
         return chain.proceed();
     }
@@ -267,6 +329,7 @@ public final class AlarmWakeHook implements FeatureHook {
             vendorValue = chain.proceed();
         } catch (Throwable originalFailure) {
             DeferredAlarm record = removeDeferred(alarm);
+            consumeHandledEarly(alarm);
             if (record != null && !replayQuietly(record)) {
                 recordRuntimeFailOpen(alarmEvent(record));
             }
@@ -275,8 +338,16 @@ public final class AlarmWakeHook implements FeatureHook {
         if (!(vendorValue instanceof Boolean)) return vendorValue;
 
         DeferredAlarm record = removeDeferred(alarm);
-        if (((Boolean) vendorValue).booleanValue()) return vendorValue;
-        if (record == null) return vendorValue;
+        boolean wasHandledEarly = consumeHandledEarly(alarm);
+        if (((Boolean) vendorValue).booleanValue()) {
+            if (record != null) markHandledEarly(alarm);
+            return vendorValue;
+        }
+
+        if (record == null) {
+            if (wasHandledEarly) return vendorValue;
+            return interceptDirectDelivery(chain.getThisObject(), alarm, vendorValue);
+        }
 
         HookEvent event = alarmEvent(record);
         AlarmObjectAdapter.Resolution resolution;
@@ -293,6 +364,40 @@ public final class AlarmWakeHook implements FeatureHook {
         }
 
         AlarmObjectAdapter.Target current = resolution.targetOrNull();
+        if (isCoreUid(current.ownerUid()) || !isUidFrozen(current.ownerUid())) {
+            replayQuietly(record);
+            return vendorValue;
+        }
+        return evaluateFinalDelivery(
+                chain.getThisObject(), current, record, event, vendorValue);
+    }
+
+    private Object interceptDirectDelivery(
+            Object extension, Object alarm, Object vendorValue) {
+        if (alarm == null || !nativeDriverAvailable(extension)) {
+            return vendorValue;
+        }
+        AlarmObjectAdapter.Resolution resolution;
+        try {
+            resolution = AlarmObjectAdapter.resolve(alarm);
+        } catch (Throwable ignored) {
+            return vendorValue;
+        }
+        if (!resolution.isResolved()) return vendorValue;
+        AlarmObjectAdapter.Target current = resolution.targetOrNull();
+        if (isCoreUid(current.ownerUid()) || !isUidFrozen(current.ownerUid())) {
+            return vendorValue;
+        }
+        return evaluateFinalDelivery(
+                extension, current, null, alarmEvent(current), vendorValue);
+    }
+
+    private Object evaluateFinalDelivery(
+            Object extension,
+            AlarmObjectAdapter.Target current,
+            DeferredAlarm record,
+            HookEvent event,
+            Object vendorValue) {
         WakeDecision decision;
         try {
             decision = decisionResolver.decide(target(current), WakeSource.ALARM);
@@ -317,7 +422,7 @@ public final class AlarmWakeHook implements FeatureHook {
         switch (decision.effectiveAction()) {
             case BLOCK_WAKE:
                 return finishOrFailOpen(
-                        chain.getThisObject(),
+                        extension,
                         current,
                         record,
                         event,
@@ -326,7 +431,7 @@ public final class AlarmWakeHook implements FeatureHook {
                         vendorValue);
             case THROTTLE_WAKE:
                 return applyThrottle(
-                        chain.getThisObject(),
+                        extension,
                         current,
                         record,
                         event,
@@ -405,7 +510,7 @@ public final class AlarmWakeHook implements FeatureHook {
             recordDecision(event, decision, outcome);
             return Boolean.TRUE;
         } catch (Throwable error) {
-            replayQuietly(record);
+            if (record != null) replayQuietly(record);
             recordRuntimeFailOpen(event);
             return vendorValue;
         }
@@ -417,7 +522,7 @@ public final class AlarmWakeHook implements FeatureHook {
             WakeDecision decision,
             ResidencyDecisionReporter.WakeRuntimeOutcome outcome) {
         try {
-            replay.replay(record);
+            if (record != null) replay.replay(record);
             recordDecision(event, decision, outcome);
         } catch (Throwable error) {
             recordRuntimeFailOpen(event);
@@ -425,7 +530,7 @@ public final class AlarmWakeHook implements FeatureHook {
     }
 
     private void restoreAndFailOpen(DeferredAlarm record, HookEvent event) {
-        if (replayQuietly(record)) {
+        if (record == null || replayQuietly(record)) {
             recordFailOpen(event);
         } else {
             recordRuntimeFailOpen(event);
@@ -433,6 +538,7 @@ public final class AlarmWakeHook implements FeatureHook {
     }
 
     private boolean replayQuietly(DeferredAlarm record) {
+        if (record == null) return true;
         try {
             replay.replay(record);
             return true;
@@ -450,6 +556,47 @@ public final class AlarmWakeHook implements FeatureHook {
             recordRuntimeFailOpen(unknownAlarmEvent());
             return null;
         }
+    }
+
+    private void markHandledEarly(Object alarm) {
+        if (alarm == null) return;
+        try {
+            handledEarly.putIfAbsent(alarm, Boolean.TRUE);
+        } catch (Throwable ignored) {
+            // Best-effort tracking only.
+        }
+    }
+
+    private boolean consumeHandledEarly(Object alarm) {
+        if (alarm == null) return false;
+        try {
+            return handledEarly.remove(alarm) != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private boolean isUidFrozen(int uid) {
+        try {
+            return frozenStateChecker.isFrozen(uid);
+        } catch (Throwable ignored) {
+            // Fail open: never suppress an alarm when frozen state cannot be verified.
+            return false;
+        }
+    }
+
+    private boolean invokeFrozenCheck(int uid) {
+        AlarmRuntime.FrozenStateAccess access = frozenStateAccess;
+        if (access == null) return false;
+        try {
+            return access.isFrozen(uid);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isCoreUid(int uid) {
+        return uid < 0 || (uid % 100_000) < 10_000;
     }
 
     private void invokeHansCheck(DeferredAlarm record) throws Throwable {
@@ -502,7 +649,7 @@ public final class AlarmWakeHook implements FeatureHook {
             driverState = present ? DRIVER_NATIVE : DRIVER_FALLBACK;
             return present;
         } catch (Throwable error) {
-            driverState = DRIVER_FALLBACK;
+            // Do not permanently latch fallback on transient reflection/init failures.
             return false;
         }
     }
@@ -596,7 +743,7 @@ public final class AlarmWakeHook implements FeatureHook {
     }
 
     static String unavailableStatus(AlarmRuntime.CapabilityMatrix matrix) {
-        String summary = matrix == null ? "matrix=UNAVAILABLE" : matrix.summary();
+        String summary = matrix == null ? "matrix=UNAVAILABLE" : matrix.failureSummary();
         String prefix = summary.contains("LOOKUP_FAILED")
                 ? "FAILED_FAIL_OPEN:" : "UNSUPPORTED_";
         return prefix + summary;
@@ -637,6 +784,10 @@ public final class AlarmWakeHook implements FeatureHook {
 
     interface AlarmDriverProbe {
         boolean isNativeDriverPresent(Object extension) throws Throwable;
+    }
+
+    interface FrozenStateChecker {
+        boolean isFrozen(int uid);
     }
 
     interface WakeDiagnosticsRecorder {

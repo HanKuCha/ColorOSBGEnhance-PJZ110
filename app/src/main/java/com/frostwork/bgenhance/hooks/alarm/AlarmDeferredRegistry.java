@@ -2,7 +2,10 @@ package com.frostwork.bgenhance.hooks.alarm;
 
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -44,6 +47,21 @@ public final class AlarmDeferredRegistry<V> {
         synchronized (lock) {
             drainCollectedKeys();
             return entries.remove(IdentityWeakReference.forLookup(key));
+        }
+    }
+
+    public List<V> drainAll() {
+        synchronized (lock) {
+            drainCollectedKeys();
+            if (entries.isEmpty()) return Collections.emptyList();
+            List<V> drained = new ArrayList<>(entries.size());
+            for (Map.Entry<IdentityWeakReference, V> entry : entries.entrySet()) {
+                if (entry.getKey().get() != null) {
+                    drained.add(entry.getValue());
+                }
+            }
+            entries.clear();
+            return drained;
         }
     }
 

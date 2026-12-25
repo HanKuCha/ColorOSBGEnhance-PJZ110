@@ -645,6 +645,175 @@ public final class AlarmWakeHookTest {
         assertTrue(harness.diagnostics.isEmpty());
     }
 
+    @Test
+    public void unfrozenOrForegroundAppIsNeverBlockedOrCounted() throws Throwable {
+        AtomicInteger decisions = new AtomicInteger();
+        Harness harness = harness(
+                (target, source) -> {
+                    decisions.incrementAndGet();
+                    return decision(target, alarmPolicy(WakeMode.BLOCK, 0L));
+                },
+                () -> 1_000L,
+                8,
+                true,
+                extension -> true,
+                uid -> false);
+        Alarm alarm = alarm(OWNER_UID, OWNER_PACKAGE);
+
+        StagedCall staged = stage(harness, alarm);
+
+        assertEquals(Boolean.TRUE, staged.checkValue);
+        assertEquals(1, staged.check.proceedCalls());
+        assertEquals(0, decisions.get());
+        assertNull(harness.registry.remove(alarm));
+
+        DeliveryCall delivery = deliver(harness, alarm, Boolean.FALSE);
+        assertEquals(Boolean.FALSE, delivery.value);
+        assertEquals(0, decisions.get());
+        assertEquals(0, harness.completion.finishCount.get());
+        assertTrue(harness.diagnostics.isEmpty());
+    }
+
+    @Test
+    public void thawedAppBeforeFinalDeliveryReplaysAndDeliversWithoutBlocking()
+            throws Throwable {
+        java.util.concurrent.atomic.AtomicBoolean frozen =
+                new java.util.concurrent.atomic.AtomicBoolean(true);
+        AtomicInteger decisions = new AtomicInteger();
+        Harness harness = harness(
+                (target, source) -> {
+                    decisions.incrementAndGet();
+                    return decision(target, alarmPolicy(WakeMode.BLOCK, 0L));
+                },
+                () -> 1_000L,
+                8,
+                true,
+                extension -> true,
+                uid -> frozen.get());
+        Alarm alarm = alarm(OWNER_UID, OWNER_PACKAGE);
+
+        assertEquals(Boolean.FALSE, stage(harness, alarm).checkValue);
+        assertEquals(1, decisions.get());
+
+        frozen.set(false);
+        DeliveryCall delivery = deliver(harness, alarm, Boolean.FALSE);
+
+        assertEquals(Boolean.FALSE, delivery.value);
+        assertEquals(1, decisions.get());
+        assertEquals(1, harness.completion.replayCount.get());
+        assertEquals(0, harness.completion.finishCount.get());
+        assertTrue(harness.diagnostics.isEmpty());
+    }
+
+    @Test
+    public void coreSystemUidAlarmsBypassWithoutFailOpenNoise() throws Throwable {
+        AtomicInteger decisions = new AtomicInteger();
+        Harness harness = harness((target, source) -> {
+            decisions.incrementAndGet();
+            throw new AssertionError("SYSTEM_UID alarm must not enter policy");
+        });
+        Alarm systemAlarm = new Alarm(
+                allocate(PendingIntent.class),
+                null,
+                null,
+                STATS_TAG,
+                null,
+                SCHEDULER_UID,
+                SCHEDULER_UID,
+                SCHEDULER_PACKAGE,
+                SCHEDULER_PACKAGE);
+
+        FakeChain check = checkChain(SCHEDULER_UID, SCHEDULER_PACKAGE, STATS_TAG, Boolean.TRUE);
+        AtomicReference<Object> checkValue = new AtomicReference<>();
+        FakeChain filter = FakeChain.calling(EXTENSION, () -> {
+            checkValue.set(harness.hook.interceptHansCheck(check));
+            return Boolean.FALSE;
+        }, systemAlarm);
+
+        assertEquals(Boolean.FALSE, harness.hook.interceptFilter(filter));
+        assertEquals(Boolean.TRUE, checkValue.get());
+        assertEquals(1, check.proceedCalls());
+        assertEquals(Boolean.FALSE, deliver(harness, systemAlarm, Boolean.FALSE).value);
+        assertEquals(0, decisions.get());
+        assertTrue(harness.diagnostics.isEmpty());
+    }
+
+    @Test
+    public void directBackgroundDeliveryWithoutFilterBlocksOnlyWhenFrozen()
+            throws Throwable {
+        java.util.concurrent.atomic.AtomicBoolean frozen =
+                new java.util.concurrent.atomic.AtomicBoolean(true);
+        AtomicInteger decisions = new AtomicInteger();
+        Harness harness = harness(
+                (target, source) -> {
+                    decisions.incrementAndGet();
+                    return decision(target, alarmPolicy(WakeMode.BLOCK, 0L));
+                },
+                () -> 1_000L,
+                8,
+                true,
+                extension -> true,
+                uid -> frozen.get());
+        Alarm frozenBgAlarm = alarm(OWNER_UID, OWNER_PACKAGE);
+
+        DeliveryCall blocked = deliver(harness, frozenBgAlarm, Boolean.FALSE);
+        assertEquals(Boolean.TRUE, blocked.value);
+        assertEquals(1, decisions.get());
+        assertEquals(1, harness.completion.finishCount.get());
+        assertEquals(0, harness.completion.replayCount.get());
+
+        frozen.set(false);
+        Alarm thawedBgAlarm = alarm(OWNER_UID, OWNER_PACKAGE);
+        DeliveryCall allowed = deliver(harness, thawedBgAlarm, Boolean.FALSE);
+        assertEquals(Boolean.FALSE, allowed.value);
+        assertEquals(1, decisions.get());
+        assertEquals(1, harness.completion.finishCount.get());
+    }
+
+    @Test
+    public void shutdownReplaysOrphanedDeferredAlarms() throws Throwable {
+        Harness harness = harness((target, source) ->
+                decision(target, alarmPolicy(WakeMode.BLOCK, 0L)));
+        Alarm first = alarm(OWNER_UID, OWNER_PACKAGE);
+        Alarm second = alarm(OWNER_UID, OWNER_PACKAGE);
+
+        assertEquals(Boolean.FALSE, stage(harness, first).checkValue);
+        assertEquals(Boolean.FALSE, stage(harness, second).checkValue);
+
+        harness.hook.shutdown();
+
+        assertEquals(2, harness.completion.replayCount.get());
+        assertNull(harness.registry.remove(first));
+        assertNull(harness.registry.remove(second));
+    }
+
+    @Test
+    public void transientDriverProbeErrorRecoversOnSubsequentAlarm() throws Throwable {
+        AtomicInteger probeAttempt = new AtomicInteger();
+        Harness harness = harness(
+                (target, source) -> decision(target, alarmPolicy(WakeMode.BLOCK, 0L)),
+                () -> 1_000L,
+                8,
+                true,
+                extension -> {
+                    if (probeAttempt.getAndIncrement() == 0) {
+                        throw new IllegalStateException("transient");
+                    }
+                    return true;
+                },
+                uid -> true);
+        Alarm first = alarm(OWNER_UID, OWNER_PACKAGE);
+        Alarm second = alarm(OWNER_UID, OWNER_PACKAGE);
+
+        assertEquals(Boolean.TRUE, stage(harness, first).checkValue);
+        assertEquals(1, harness.diagnostics.runtimeFailOpenEvents.size());
+
+        assertEquals(Boolean.FALSE, stage(harness, second).checkValue);
+        assertEquals(Boolean.TRUE, deliver(harness, second, Boolean.FALSE).value);
+        assertEquals(2, probeAttempt.get());
+        assertEquals(1, harness.completion.finishCount.get());
+    }
+
     private static void assertEarlyResolverFailureFailsOpen(
             AlarmWakeHook.WakeDecisionResolver resolver) throws Throwable {
         Harness harness = harness(resolver);
@@ -684,6 +853,16 @@ public final class AlarmWakeHookTest {
             int capacity,
             boolean active,
             AlarmWakeHook.AlarmDriverProbe driverProbe) {
+        return harness(resolver, clock, capacity, active, driverProbe, uid -> true);
+    }
+
+    private static Harness harness(
+            AlarmWakeHook.WakeDecisionResolver resolver,
+            AlarmWakeHook.ElapsedRealtimeClock clock,
+            int capacity,
+            boolean active,
+            AlarmWakeHook.AlarmDriverProbe driverProbe,
+            AlarmWakeHook.FrozenStateChecker frozenStateChecker) {
         AlarmDeferredRegistry<AlarmWakeHook.DeferredAlarm> registry =
                 new AlarmDeferredRegistry<>(capacity);
         RecordingDiagnostics diagnostics = new RecordingDiagnostics();
@@ -697,6 +876,7 @@ public final class AlarmWakeHookTest {
                 completion,
                 completion,
                 driverProbe,
+                frozenStateChecker,
                 active);
         return new Harness(hook, registry, diagnostics, completion);
     }

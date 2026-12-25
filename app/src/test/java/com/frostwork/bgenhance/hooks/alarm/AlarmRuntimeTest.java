@@ -129,6 +129,17 @@ public final class AlarmRuntimeTest {
         }
     }
 
+    @Test
+    public void failureSummaryIsCompactAndBoundedWithinDiagnosticsLimit() {
+        CapabilityMatrix missing = AlarmRuntime.inspect(new FilteringClassLoader(
+                Alarm.class.getClassLoader(),
+                Set.of("com.android.server.alarm.Alarm", "android.app.ActivityManagerInternal")));
+        String failureSummary = missing.failureSummary();
+        assertTrue(failureSummary.contains("alarm_access=MISSING_CLASS"));
+        assertFalse(failureSummary.contains("hans_check="));
+        assertTrue(failureSummary.length() <= 108);
+    }
+
     private static void assertExactMethod(
             CapabilityMatrix matrix,
             Capability capability,
