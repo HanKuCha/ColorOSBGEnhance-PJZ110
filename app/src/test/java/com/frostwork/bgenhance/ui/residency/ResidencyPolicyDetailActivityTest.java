@@ -13,7 +13,6 @@ import com.frostwork.bgenhance.R;
 import com.frostwork.bgenhance.residency.model.FreezePolicy;
 import com.frostwork.bgenhance.residency.model.ResidencyMode;
 import com.frostwork.bgenhance.residency.model.ResidencyPresets;
-import com.google.android.material.button.MaterialButtonToggleGroup;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
@@ -233,12 +232,18 @@ public final class ResidencyPolicyDetailActivityTest {
         ActivityController<ResidencyPolicyDetailActivity> wakeController =
                 controller(ResidencyPolicyEditorContract.Section.WAKE);
         ResidencyPolicyDetailActivity wakeActivity = wakeController.get();
-        ((MaterialButtonToggleGroup) wakeActivity.findViewById(R.id.residency_packet_group))
-                .check(R.id.residency_packet_throttle);
-        ((MaterialButtonToggleGroup) wakeActivity.findViewById(R.id.residency_alarm_group))
-                .check(R.id.residency_alarm_throttle);
+        CenteredDropdownTextView packetSelector =
+                wakeActivity.findViewById(R.id.residency_packet_selector);
+        CenteredDropdownTextView alarmSelector =
+                wakeActivity.findViewById(R.id.residency_alarm_selector);
+        packetSelector.getOnItemClickListener().onItemClick(null, null, 1, 1);
+        alarmSelector.getOnItemClickListener().onItemClick(null, null, 1, 1);
         assertText(wakeActivity, R.id.residency_packet_cooldown_value, "300");
         assertText(wakeActivity, R.id.residency_alarm_cooldown_value, "900");
+        assertEquals(wakeActivity.getString(R.string.residency_wake_throttle),
+                packetSelector.getText().toString());
+        assertEquals(wakeActivity.getString(R.string.residency_wake_throttle),
+                alarmSelector.getText().toString());
         wakeController.destroy();
     }
 

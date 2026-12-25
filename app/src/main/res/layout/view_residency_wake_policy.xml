@@ -13,57 +13,51 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
+            android:layout_marginBottom="12dp"
             android:text="@string/residency_wake_summary"
             android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.Summary" />
 
-        <TextView
+        <LinearLayout
+            android:id="@+id/residency_packet_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/residency_wake_packet"
-            android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.SettingTitle" />
-
-        <com.google.android.material.button.MaterialButtonToggleGroup
-            android:id="@+id/residency_packet_group"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:gravity="center_vertical"
+            android:minHeight="58dp"
             android:orientation="horizontal"
-            app:checkedButton="@id/residency_packet_allow"
-            app:selectionRequired="true"
-            app:singleSelection="true">
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/residency_packet_allow"
-                style="@style/Widget.ColorOSBgEnhance.SegmentedButton"
+            <TextView
+                android:id="@+id/residency_packet_label"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="@string/residency_wake_allow" />
+                android:labelFor="@id/residency_packet_selector"
+                android:paddingEnd="12dp"
+                android:text="@string/residency_wake_packet"
+                android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.SettingTitle" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/residency_packet_throttle"
-                style="@style/Widget.ColorOSBgEnhance.SegmentedButton"
+            <com.google.android.material.textfield.TextInputLayout
+                style="@style/Widget.ColorOSBgEnhance.Dropdown"
+                android:id="@+id/residency_packet_selector_layout"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/residency_wake_throttle" />
+                android:layout_weight="1.5">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/residency_packet_block"
-                style="@style/Widget.ColorOSBgEnhance.SegmentedButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/residency_wake_block" />
-        </com.google.android.material.button.MaterialButtonToggleGroup>
+                <com.frostwork.bgenhance.ui.residency.CenteredDropdownTextView
+                    style="@style/Widget.ColorOSBgEnhance.DropdownValue"
+                    android:id="@+id/residency_packet_selector"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
+            </com.google.android.material.textfield.TextInputLayout>
+        </LinearLayout>
 
         <com.google.android.material.textfield.TextInputLayout
             style="@style/Widget.ColorOSBgEnhance.InputField"
             android:id="@+id/residency_packet_cooldown_layout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
             android:hint="@string/residency_wake_cooldown"
             android:visibility="gone"
             app:helperText="@string/residency_seconds_helper"
@@ -80,57 +74,51 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:layout_marginTop="20dp"
-            android:layout_marginBottom="20dp"
+            android:layout_marginTop="10dp"
+            android:layout_marginBottom="10dp"
             android:background="@color/divider" />
 
-        <TextView
+        <LinearLayout
+            android:id="@+id/residency_alarm_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/residency_wake_alarm"
-            android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.SettingTitle" />
-
-        <com.google.android.material.button.MaterialButtonToggleGroup
-            android:id="@+id/residency_alarm_group"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:gravity="center_vertical"
+            android:minHeight="58dp"
             android:orientation="horizontal"
-            app:checkedButton="@id/residency_alarm_allow"
-            app:selectionRequired="true"
-            app:singleSelection="true">
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/residency_alarm_allow"
-                style="@style/Widget.ColorOSBgEnhance.SegmentedButton"
+            <TextView
+                android:id="@+id/residency_alarm_label"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="@string/residency_wake_allow" />
+                android:labelFor="@id/residency_alarm_selector"
+                android:paddingEnd="12dp"
+                android:text="@string/residency_wake_alarm"
+                android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.SettingTitle" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/residency_alarm_throttle"
-                style="@style/Widget.ColorOSBgEnhance.SegmentedButton"
+            <com.google.android.material.textfield.TextInputLayout
+                style="@style/Widget.ColorOSBgEnhance.Dropdown"
+                android:id="@+id/residency_alarm_selector_layout"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/residency_wake_throttle" />
+                android:layout_weight="1.5">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/residency_alarm_block"
-                style="@style/Widget.ColorOSBgEnhance.SegmentedButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/residency_wake_block" />
-        </com.google.android.material.button.MaterialButtonToggleGroup>
+                <com.frostwork.bgenhance.ui.residency.CenteredDropdownTextView
+                    style="@style/Widget.ColorOSBgEnhance.DropdownValue"
+                    android:id="@+id/residency_alarm_selector"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
+            </com.google.android.material.textfield.TextInputLayout>
+        </LinearLayout>
 
         <com.google.android.material.textfield.TextInputLayout
             style="@style/Widget.ColorOSBgEnhance.InputField"
             android:id="@+id/residency_alarm_cooldown_layout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
             android:hint="@string/residency_wake_cooldown"
             android:visibility="gone"
             app:helperText="@string/residency_seconds_helper"
@@ -144,10 +132,16 @@
                 android:maxLines="1" />
         </com.google.android.material.textfield.TextInputLayout>
 
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="12dp"
+            android:layout_marginBottom="14dp"
+            android:background="@color/divider" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="22dp"
             android:layout_marginBottom="6dp"
             android:text="@string/residency_wake_other_title"
             android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.SettingTitle" />

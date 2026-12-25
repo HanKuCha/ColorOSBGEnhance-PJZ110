@@ -51,4 +51,9 @@
         <item>已启用</item>
         <item>已停用</item>
     </string-array>
+    <string-array name="residency_wake_channel_modes">
+        <item>@string/residency_wake_allow</item>
+        <item>@string/residency_wake_throttle</item>
+        <item>@string/residency_wake_block</item>
+    </string-array>
 </resources>

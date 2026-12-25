@@ -23,7 +23,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.core.graphics.ColorUtils;
 import com.frostwork.bgenhance.R;
-import com.google.android.material.button.MaterialButtonToggleGroup;
 import com.google.android.material.checkbox.MaterialCheckBox;
 import com.google.android.material.textfield.MaterialAutoCompleteTextView;
 import com.google.android.material.textfield.TextInputLayout;
@@ -291,6 +290,14 @@ public final class ResidencyUiLayoutTest {
                 R.layout.activity_residency_policy_detail,
                 R.id.residency_detail_preset_selector);
         assertDropdownValue(
+                portrait,
+                R.layout.activity_residency_policy_detail,
+                R.id.residency_packet_selector);
+        assertDropdownValue(
+                portrait,
+                R.layout.activity_residency_policy_detail,
+                R.id.residency_alarm_selector);
+        assertDropdownValue(
                 portrait, R.layout.item_residency_apps_header, R.id.residency_mode_filter);
         assertDropdownValue(
                 portrait, R.layout.item_residency_apps_header, R.id.residency_status_filter);
@@ -316,6 +323,14 @@ public final class ResidencyUiLayoutTest {
                 portrait,
                 R.layout.activity_residency_policy_detail,
                 R.id.residency_detail_preset_label);
+        assertDropdownLabel(
+                portrait,
+                R.layout.activity_residency_policy_detail,
+                R.id.residency_packet_label);
+        assertDropdownLabel(
+                portrait,
+                R.layout.activity_residency_policy_detail,
+                R.id.residency_alarm_label);
         assertDropdownLabel(
                 portrait, R.layout.item_residency_apps_header, R.id.residency_mode_filter_label);
         assertDropdownLabel(
@@ -465,31 +480,28 @@ public final class ResidencyUiLayoutTest {
     }
 
     @Test
-    public void wakeChoicesReuseHomepageSegmentedControlMetrics() {
-        View home = inflate(R.layout.activity_settings);
-        View policy = inflate(R.layout.activity_residency_policy_detail);
-        assertSameSegmentStyle(
-                home.findViewById(R.id.button_preset_balanced),
-                policy.findViewById(R.id.residency_packet_allow));
-        assertSameSegmentStyle(
-                home.findViewById(R.id.button_preset_strong),
-                policy.findViewById(R.id.residency_packet_throttle));
-    }
-
-    @Test
-    public void doubleFontScaleKeepsWakeSegmentsHorizontalAndComplete() {
+    public void wakeChannelsUseFilledDropdownsAndStackCleanlyAtDoubleFontScale() {
         ContextThemeWrapper context = portraitContext(2f);
         View policy = inflate(context, R.layout.activity_residency_policy_detail);
-        MaterialButtonToggleGroup packet = policy.findViewById(R.id.residency_packet_group);
-        packet.measure(
-                View.MeasureSpec.makeMeasureSpec(dp(context, 324), View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        packet.layout(0, 0, packet.getMeasuredWidth(), packet.getMeasuredHeight());
+        assertFilled(policy, R.id.residency_packet_selector);
+        assertFilled(policy, R.id.residency_alarm_selector);
+        assertEquals(R.id.residency_packet_selector,
+                policy.findViewById(R.id.residency_packet_label).getLabelFor());
+        assertEquals(R.id.residency_alarm_selector,
+                policy.findViewById(R.id.residency_alarm_label).getLabelFor());
 
-        assertEquals(LinearLayout.HORIZONTAL, packet.getOrientation());
-        assertCompleteSegment(packet.findViewById(R.id.residency_packet_allow));
-        assertCompleteSegment(packet.findViewById(R.id.residency_packet_throttle));
-        assertCompleteSegment(packet.findViewById(R.id.residency_packet_block));
+        ResidencyFilterRows.stackForLargeText(
+                policy, 2f,
+                R.id.residency_packet_row,
+                R.id.residency_packet_label,
+                R.id.residency_packet_selector);
+        ResidencyFilterRows.stackForLargeText(
+                policy, 2f,
+                R.id.residency_alarm_row,
+                R.id.residency_alarm_label,
+                R.id.residency_alarm_selector);
+        assertStackedFilterRow(policy, R.id.residency_packet_row, R.id.residency_packet_selector);
+        assertStackedFilterRow(policy, R.id.residency_alarm_row, R.id.residency_alarm_selector);
     }
 
     @Test

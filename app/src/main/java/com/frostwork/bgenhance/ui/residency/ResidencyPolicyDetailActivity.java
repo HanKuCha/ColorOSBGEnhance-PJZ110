@@ -25,7 +25,6 @@ import com.frostwork.bgenhance.residency.model.WakeSource;
 import com.frostwork.bgenhance.ui.HookStatusViewModel;
 import com.frostwork.bgenhance.ui.UiUtils;
 import com.google.android.material.appbar.MaterialToolbar;
-import com.google.android.material.button.MaterialButtonToggleGroup;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.snackbar.Snackbar;
@@ -51,6 +50,15 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
     private View presetCard;
     private CenteredDropdownTextView presetSelector;
     private String[] fixedPresetLabels = new String[0];
+    private TextInputLayout packetSelectorLayout;
+    private CenteredDropdownTextView packetSelector;
+    private TextInputLayout alarmSelectorLayout;
+    private CenteredDropdownTextView alarmSelector;
+    private String[] wakeChannelModes = new String[0];
+    private WakeMode packetMode = WakeMode.ALLOW;
+    private WakeMode alarmMode = WakeMode.ALLOW;
+    private boolean packetRestrictedToAllow;
+    private boolean alarmRestrictedToAllow;
     private AlertDialog activeDialog;
     private boolean binding;
     private boolean updatingPreset;
@@ -79,12 +87,31 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
         UiUtils.applyEdgeToEdge(this, toolbar, scrollView, bottomBar);
         presetCard = findViewById(R.id.residency_detail_preset_card);
         presetSelector = findViewById(R.id.residency_detail_preset_selector);
+        packetSelectorLayout = findViewById(R.id.residency_packet_selector_layout);
+        packetSelector = findViewById(R.id.residency_packet_selector);
+        alarmSelectorLayout = findViewById(R.id.residency_alarm_selector_layout);
+        alarmSelector = findViewById(R.id.residency_alarm_selector);
+        wakeChannelModes = getResources().getStringArray(R.array.residency_wake_channel_modes);
+        float fontScale = getResources().getConfiguration().fontScale;
+        View rootView = findViewById(android.R.id.content);
         ResidencyFilterRows.stackForLargeText(
-                findViewById(android.R.id.content),
-                getResources().getConfiguration().fontScale,
+                rootView,
+                fontScale,
                 R.id.residency_detail_preset_row,
                 R.id.residency_detail_preset_label,
                 R.id.residency_detail_preset_selector);
+        ResidencyFilterRows.stackForLargeText(
+                rootView,
+                fontScale,
+                R.id.residency_packet_row,
+                R.id.residency_packet_label,
+                R.id.residency_packet_selector);
+        ResidencyFilterRows.stackForLargeText(
+                rootView,
+                fontScale,
+                R.id.residency_alarm_row,
+                R.id.residency_alarm_label,
+                R.id.residency_alarm_selector);
 
         bindInteractions();
         showSection(toolbar);
@@ -185,32 +212,18 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                     });
         }
 
-        ((MaterialButtonToggleGroup) findViewById(R.id.residency_packet_group))
-                .addOnButtonCheckedListener((group, checkedId, checked) -> {
-                    if (checked && !binding) {
-                        if (checkedId == R.id.residency_packet_throttle) {
-                            setDelayIfBlank(
-                                    R.id.residency_packet_cooldown_value,
-                                    DEFAULT_PACKET_COOLDOWN_MS);
-                        }
-                        updateWakeCooldownVisibility();
-                        applyHookAvailability();
-                        syncPresetSelection();
-                    }
-                });
-        ((MaterialButtonToggleGroup) findViewById(R.id.residency_alarm_group))
-                .addOnButtonCheckedListener((group, checkedId, checked) -> {
-                    if (checked && !binding) {
-                        if (checkedId == R.id.residency_alarm_throttle) {
-                            setDelayIfBlank(
-                                    R.id.residency_alarm_cooldown_value,
-                                    DEFAULT_ALARM_COOLDOWN_MS);
-                        }
-                        updateWakeCooldownVisibility();
-                        applyHookAvailability();
-                        syncPresetSelection();
-                    }
-                });
+        ResidencyDropdowns.setItems(packetSelector, wakeChannelModes);
+        packetSelector.setOnItemClickListener((parent, view, position, id) -> {
+            if (binding) return;
+            WakeMode selected = wakeModeFromIndex(position, packetRestrictedToAllow);
+            selectWakeChannelMode(true, selected);
+        });
+        ResidencyDropdowns.setItems(alarmSelector, wakeChannelModes);
+        alarmSelector.setOnItemClickListener((parent, view, position, id) -> {
+            if (binding) return;
+            WakeMode selected = wakeModeFromIndex(position, alarmRestrictedToAllow);
+            selectWakeChannelMode(false, selected);
+        });
         ((RadioGroup) findViewById(R.id.residency_refreeze_group))
                 .setOnCheckedChangeListener((group, checkedId) -> {
                     if (checkedId == R.id.residency_refreeze_after_wake && !binding) {
@@ -508,8 +521,8 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
     }
 
     private void bindWake(WakePolicy policy) {
-        setWakeMode(R.id.residency_packet_group, policy.packet().mode(), true);
-        setWakeMode(R.id.residency_alarm_group, policy.alarm().mode(), false);
+        setWakeMode(true, policy.packet().mode());
+        setWakeMode(false, policy.alarm().mode());
         setDelay(R.id.residency_packet_cooldown_value, policy.packet().cooldownMs());
         setDelay(R.id.residency_alarm_cooldown_value, policy.alarm().cooldownMs());
         Set<WakeSource> blocked = policy.blockedSources();
@@ -645,20 +658,20 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
     }
 
     private WakePolicy collectWake(boolean showErrors) throws InvalidFormException {
-        WakeMode packetMode = readWakeMode(R.id.residency_packet_group, true);
-        WakeMode alarmMode = readWakeMode(R.id.residency_alarm_group, false);
+        WakeMode currentPacketMode = packetMode;
+        WakeMode currentAlarmMode = alarmMode;
         DelayValidator validator = new DelayValidator(showErrors);
         long packetCooldown = validator.read(
                 R.id.residency_packet_cooldown_layout,
                 R.id.residency_packet_cooldown_value,
-                packetMode == WakeMode.THROTTLE);
+                currentPacketMode == WakeMode.THROTTLE);
         long alarmCooldown = validator.read(
                 R.id.residency_alarm_cooldown_layout,
                 R.id.residency_alarm_cooldown_value,
-                alarmMode == WakeMode.THROTTLE);
+                currentAlarmMode == WakeMode.THROTTLE);
         validator.throwIfInvalid();
-        WakeChannelPolicy packet = new WakeChannelPolicy(packetMode, packetCooldown);
-        WakeChannelPolicy alarm = new WakeChannelPolicy(alarmMode, alarmCooldown);
+        WakeChannelPolicy packet = new WakeChannelPolicy(currentPacketMode, packetCooldown);
+        WakeChannelPolicy alarm = new WakeChannelPolicy(currentAlarmMode, alarmCooldown);
         EnumSet<WakeSource> blocked = preserveUnmanagedWakeSources(
                 draft.customWakePolicy().blockedSources());
         addIfChecked(blocked, R.id.residency_wake_async, WakeSource.ASYNC_BINDER);
@@ -737,14 +750,10 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
     }
 
     private void updateWakeCooldownVisibility() {
-        MaterialButtonToggleGroup packet = findViewById(R.id.residency_packet_group);
-        MaterialButtonToggleGroup alarm = findViewById(R.id.residency_alarm_group);
         findViewById(R.id.residency_packet_cooldown_layout).setVisibility(
-                packet.getCheckedButtonId() == R.id.residency_packet_throttle
-                        ? View.VISIBLE : View.GONE);
+                packetMode == WakeMode.THROTTLE ? View.VISIBLE : View.GONE);
         findViewById(R.id.residency_alarm_cooldown_layout).setVisibility(
-                alarm.getCheckedButtonId() == R.id.residency_alarm_throttle
-                        ? View.VISIBLE : View.GONE);
+                alarmMode == WakeMode.THROTTLE ? View.VISIBLE : View.GONE);
     }
 
     private void applyHookAvailability() {
@@ -859,22 +868,12 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
 
     private boolean applyWakeAvailability() {
         boolean partial = false;
-        partial |= setWakeChannelEnabled(
-                R.id.residency_packet_group,
-                R.id.residency_packet_allow,
-                R.id.residency_packet_throttle,
-                R.id.residency_packet_block,
-                HookTargetIds.HANS_WAKE_DISPATCH);
+        partial |= setWakeChannelEnabled(true, HookTargetIds.HANS_WAKE_DISPATCH);
         partial |= setHookEnabled(
                 R.id.residency_packet_cooldown_layout,
                 HookTargetIds.HANS_WAKE_DISPATCH,
                 true);
-        partial |= setWakeChannelEnabled(
-                R.id.residency_alarm_group,
-                R.id.residency_alarm_allow,
-                R.id.residency_alarm_throttle,
-                R.id.residency_alarm_block,
-                HookTargetIds.ALARM_WAKE_DELIVERY);
+        partial |= setWakeChannelEnabled(false, HookTargetIds.ALARM_WAKE_DELIVERY);
         partial |= setHookEnabled(
                 R.id.residency_alarm_cooldown_layout,
                 HookTargetIds.ALARM_WAKE_DELIVERY,
@@ -967,18 +966,25 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
         return baseEnabled && (!unavailable || protectionActive);
     }
 
-    private boolean setWakeChannelEnabled(
-            int groupId,
-            int allowId,
-            int throttleId,
-            int blockId,
-            String hookTargetId) {
+    private boolean setWakeChannelEnabled(boolean packet, String hookTargetId) {
         boolean unavailable = isHookUnavailable(hookTargetId);
-        MaterialButtonToggleGroup group = findViewById(groupId);
-        group.setEnabled(true);
-        findViewById(allowId).setEnabled(true);
-        findViewById(throttleId).setEnabled(!unavailable);
-        findViewById(blockId).setEnabled(!unavailable);
+        TextInputLayout layout = packet ? packetSelectorLayout : alarmSelectorLayout;
+        CenteredDropdownTextView selector = packet ? packetSelector : alarmSelector;
+        WakeMode mode = packet ? packetMode : alarmMode;
+        boolean restrictToAllow = unavailable && mode != WakeMode.ALLOW;
+        boolean editable = !unavailable || mode != WakeMode.ALLOW;
+        boolean prevRestricted = packet ? packetRestrictedToAllow : alarmRestrictedToAllow;
+        if (prevRestricted != restrictToAllow) {
+            if (packet) packetRestrictedToAllow = restrictToAllow;
+            else alarmRestrictedToAllow = restrictToAllow;
+            ResidencyDropdowns.setItems(selector, restrictToAllow
+                    ? new String[] { wakeChannelModes[0] }
+                    : wakeChannelModes);
+            selector.setText(wakeModeLabel(mode), false);
+        }
+        if (!editable) selector.dismissDropDown();
+        layout.setEnabled(editable);
+        selector.setEnabled(editable);
         return unavailable;
     }
 
@@ -1077,32 +1083,39 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
         return preserved;
     }
 
-    private void setWakeMode(int groupId, WakeMode mode, boolean packet) {
-        int checkedId;
-        if (packet) {
-            checkedId = mode == WakeMode.THROTTLE
-                    ? R.id.residency_packet_throttle
-                    : mode == WakeMode.BLOCK
-                            ? R.id.residency_packet_block
-                            : R.id.residency_packet_allow;
-        } else {
-            checkedId = mode == WakeMode.THROTTLE
-                    ? R.id.residency_alarm_throttle
-                    : mode == WakeMode.BLOCK
-                            ? R.id.residency_alarm_block
-                            : R.id.residency_alarm_allow;
+    private void selectWakeChannelMode(boolean packet, WakeMode mode) {
+        setWakeMode(packet, mode);
+        if (mode == WakeMode.THROTTLE) {
+            setDelayIfBlank(
+                    packet ? R.id.residency_packet_cooldown_value
+                            : R.id.residency_alarm_cooldown_value,
+                    packet ? DEFAULT_PACKET_COOLDOWN_MS : DEFAULT_ALARM_COOLDOWN_MS);
         }
-        ((MaterialButtonToggleGroup) findViewById(groupId)).check(checkedId);
+        updateWakeCooldownVisibility();
+        applyHookAvailability();
+        syncPresetSelection();
     }
 
-    private WakeMode readWakeMode(int groupId, boolean packet) {
-        int checked = ((MaterialButtonToggleGroup) findViewById(groupId)).getCheckedButtonId();
-        if (checked == (packet ? R.id.residency_packet_throttle : R.id.residency_alarm_throttle)) {
-            return WakeMode.THROTTLE;
+    private void setWakeMode(boolean packet, WakeMode mode) {
+        if (packet) {
+            packetMode = mode;
+            packetSelector.setText(wakeModeLabel(mode), false);
+        } else {
+            alarmMode = mode;
+            alarmSelector.setText(wakeModeLabel(mode), false);
         }
-        if (checked == (packet ? R.id.residency_packet_block : R.id.residency_alarm_block)) {
-            return WakeMode.BLOCK;
-        }
+    }
+
+    private String wakeModeLabel(WakeMode mode) {
+        if (mode == WakeMode.THROTTLE) return wakeChannelModes[1];
+        if (mode == WakeMode.BLOCK) return wakeChannelModes[2];
+        return wakeChannelModes[0];
+    }
+
+    private static WakeMode wakeModeFromIndex(int index, boolean restrictedToAllow) {
+        if (restrictedToAllow || index == 0) return WakeMode.ALLOW;
+        if (index == 1) return WakeMode.THROTTLE;
+        if (index == 2) return WakeMode.BLOCK;
         return WakeMode.ALLOW;
     }
 
