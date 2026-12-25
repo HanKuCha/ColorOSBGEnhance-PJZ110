@@ -101,7 +101,7 @@ public final class ResidencyPolicyDetailActivityTest {
     }
 
     @Test
-    public void hiddenCoreExemptionSurvivesFreezeSectionEditing() {
+    public void retiredCoreExemptionIsClearedDuringFreezeSectionEditing() {
         Application application = RuntimeEnvironment.getApplication();
         ResidencyPolicyDraft draft = ResidencyPolicyDraft.from(
                 ResidencyPresets.create(PACKAGE_NAME, ResidencyMode.CUSTOM))
@@ -124,7 +124,7 @@ public final class ResidencyPolicyDetailActivityTest {
                 shadow.getResultIntent(),
                 PACKAGE_NAME,
                 ResidencyPolicyEditorContract.Section.FREEZE);
-        assertTrue(result.customFreezePolicy().coreExemption());
+        assertFalse(result.customFreezePolicy().coreExemption());
         controller.destroy();
     }
 

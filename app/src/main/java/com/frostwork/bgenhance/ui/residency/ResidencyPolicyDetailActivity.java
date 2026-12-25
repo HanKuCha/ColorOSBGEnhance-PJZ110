@@ -350,7 +350,7 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                         R.id.residency_freeze_execute_value,
                         customTiming),
                 false,
-                isChecked(R.id.residency_freeze_core_exemption),
+                false,
                 isChecked(R.id.residency_freeze_lcd_exemption));
     }
 
@@ -524,10 +524,6 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                 R.id.residency_freeze_full_exemption,
                 HookTargetIds.HANS_FREEZE_DISPATCH,
                 true);
-        partial |= setProtectionSwitchEnabled(
-                R.id.residency_freeze_core_exemption,
-                HookTargetIds.HANS_CORE_EXEMPTION,
-                !exempt);
         boolean timingUnavailable = rToMUnavailable || mToFUnavailable;
         setSwitchEnabledForAvailability(
                 R.id.residency_freeze_custom_timing,

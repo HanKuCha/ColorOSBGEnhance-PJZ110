@@ -19,6 +19,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.widget.PopupWindowCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -66,6 +67,7 @@ public final class DiagnosticsActivity extends AppCompatActivity {
     private View errorState;
     private DiagnosticsViewModel.State currentState;
     private PopupWindow optionsPopup;
+    private AlertDialog activeDialog;
     private boolean clearInFlight;
     private boolean exportInFlight;
     private boolean started;
@@ -136,6 +138,7 @@ public final class DiagnosticsActivity extends AppCompatActivity {
         if (viewModel != null) viewModel.close();
         if (adapter != null) adapter.close();
         if (optionsPopup != null) optionsPopup.dismiss();
+        dismissActiveDialog();
         super.onDestroy();
     }
 
@@ -310,13 +313,13 @@ public final class DiagnosticsActivity extends AppCompatActivity {
     }
 
     private void confirmVerboseLogging() {
-        new MaterialAlertDialogBuilder(this)
+        showTrackedDialog(new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.verbose_confirm_title)
                 .setMessage(R.string.verbose_confirm_message)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.verbose_confirm_enable,
                         (dialog, which) -> saveVerboseLogging(true))
-                .show();
+                .create());
     }
 
     private boolean saveVerboseLogging(boolean enabled) {
@@ -438,10 +441,15 @@ public final class DiagnosticsActivity extends AppCompatActivity {
                                 Toast.LENGTH_LONG).show();
                         return;
                     }
-                    clipboard.setPrimaryClip(ClipData.newPlainText(
-                            getString(R.string.app_name), encoded.json));
-                    Toast.makeText(this, R.string.diagnostics_export_copied,
-                            Toast.LENGTH_LONG).show();
+                    try {
+                        clipboard.setPrimaryClip(ClipData.newPlainText(
+                                getString(R.string.app_name), encoded.json));
+                        Toast.makeText(this, R.string.diagnostics_export_copied,
+                                Toast.LENGTH_LONG).show();
+                    } catch (RuntimeException copyError) {
+                        Toast.makeText(this, R.string.diagnostics_export_failed,
+                                Toast.LENGTH_LONG).show();
+                    }
                 }));
     }
 
@@ -449,14 +457,14 @@ public final class DiagnosticsActivity extends AppCompatActivity {
         if (exportInFlight || fullExportViewModel == null
                 || fullExportViewModel.state().status
                 != FullDiagnosticsExportViewModel.Status.IDLE) return;
-        new MaterialAlertDialogBuilder(this)
+        showTrackedDialog(new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.diagnostics_full_export_confirm_title)
                 .setMessage(R.string.diagnostics_full_export_confirm_message)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(
                         R.string.diagnostics_full_export_choose_location,
                         (dialog, which) -> prepareFullExport())
-                .show();
+                .create());
     }
 
     private void prepareFullExport() {
@@ -524,12 +532,28 @@ public final class DiagnosticsActivity extends AppCompatActivity {
 
     private void confirmClear() {
         if (clearInFlight || isFullExportBusy()) return;
-        new MaterialAlertDialogBuilder(this)
+        showTrackedDialog(new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.reset_stats_title)
                 .setMessage(R.string.reset_stats_message)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.reset, (dialog, which) -> clearDiagnostics())
-                .show();
+                .create());
+    }
+
+    private void showTrackedDialog(AlertDialog dialog) {
+        dismissActiveDialog();
+        dialog.setOnDismissListener(d -> {
+            if (activeDialog == dialog) activeDialog = null;
+        });
+        activeDialog = dialog;
+        dialog.show();
+    }
+
+    private void dismissActiveDialog() {
+        if (activeDialog != null) {
+            if (activeDialog.isShowing()) activeDialog.dismiss();
+            activeDialog = null;
+        }
     }
 
     private void clearDiagnostics() {

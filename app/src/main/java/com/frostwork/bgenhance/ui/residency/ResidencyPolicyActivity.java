@@ -9,6 +9,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import com.frostwork.bgenhance.ModuleApplication;
 import com.frostwork.bgenhance.ModuleSettings;
@@ -43,6 +44,8 @@ public final class ResidencyPolicyActivity extends AppCompatActivity {
     private int userId;
     private String restoredDraft;
     private ResidencyPolicyEditorContract.Section pendingSection;
+    private ResidencyPolicyEditorContract.Section pendingSectionResultSection;
+    private Intent pendingSectionResultData;
     private ResidencyPolicyViewModel viewModel;
     private HookStatusViewModel hookStatusViewModel;
     private HookStatusViewModel.State hookStatus;
@@ -50,31 +53,32 @@ public final class ResidencyPolicyActivity extends AppCompatActivity {
     private ResidencyPolicyDraft loadedDraft;
     private ResidencyPolicyDraft workingDraft;
     private ResidencyAppItem app;
+    private AlertDialog activeDialog;
     private boolean existingRule;
     private boolean bound;
     private boolean formEditable;
     private ResidencyMode selectedMode = ResidencyMode.BALANCED;
+    private final ModuleApplication.StateListener moduleStateListener = () ->
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) updateApplyNotice();
+            });
 
     private final ActivityResultLauncher<Intent> sectionEditor = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(), result -> {
                 ResidencyPolicyEditorContract.Section expected = pendingSection;
                 pendingSection = null;
-                if (result.getResultCode() != RESULT_OK
-                        || expected == null
-                        || workingDraft == null
-                        || !isPolicyEditorEditable()) {
+                if (result.getResultCode() != RESULT_OK || expected == null) {
                     return;
                 }
-                try {
-                    workingDraft = ResidencyPolicyEditorContract.readResult(
-                            result.getData(), packageName, userId, expected);
-                    updateSectionRows();
-                } catch (IllegalArgumentException exception) {
-                    Snackbar.make(
-                            findViewById(android.R.id.content),
-                            R.string.residency_invalid_policy,
-                            Snackbar.LENGTH_LONG).show();
+                if (!bound || workingDraft == null) {
+                    pendingSectionResultSection = expected;
+                    pendingSectionResultData = result.getData();
+                    return;
                 }
+                if (!isPolicyEditorEditable()) {
+                    return;
+                }
+                applySectionResult(expected, result.getData());
             });
 
     private View content;
@@ -130,7 +134,21 @@ public final class ResidencyPolicyActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        ModuleApplication.addStateListener(moduleStateListener);
+    }
+
+    @Override
+    protected void onStop() {
+        ModuleApplication.removeStateListener(moduleStateListener);
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
+        ModuleApplication.removeStateListener(moduleStateListener);
+        dismissActiveDialog();
         if (viewModel != null) viewModel.close();
         if (hookStatusViewModel != null) hookStatusViewModel.close();
         if (iconLoader != null) iconLoader.close();
@@ -317,12 +335,25 @@ public final class ResidencyPolicyActivity extends AppCompatActivity {
         if (!bound) {
             bound = true;
             ((TextView) findViewById(R.id.residency_policy_app_name)).setText(app.label());
-            ((TextView) findViewById(R.id.residency_policy_package)).setText(app.packageName());
+            String packageSubtitle = app.userId() > AppResidencyPolicy.PRIMARY_USER_ID
+                    ? app.packageName() + " · "
+                            + getString(R.string.residency_user_id_label, app.userId())
+                    : app.packageName();
+            ((TextView) findViewById(R.id.residency_policy_package)).setText(packageSubtitle);
             iconLoader.bind(findViewById(R.id.residency_policy_icon), app.packageName(), app.userId());
             workingDraft = restoreDraftOrDefault(loadedDraft);
             enabledSwitch.setChecked(workingDraft.enabled());
             if (restoredDraft == null) selectedMode = loadedDraft.mode();
             selectMode(selectedMode);
+            if (pendingSectionResultSection != null) {
+                ResidencyPolicyEditorContract.Section section = pendingSectionResultSection;
+                Intent resultData = pendingSectionResultData;
+                pendingSectionResultSection = null;
+                pendingSectionResultData = null;
+                if (!app.safety().isRestricted() && enabledSwitch.isChecked()) {
+                    applySectionResult(section, resultData);
+                }
+            }
             updateSectionRows();
             restoredDraft = null;
         }
@@ -399,7 +430,7 @@ public final class ResidencyPolicyActivity extends AppCompatActivity {
         if (workingDraft == null || !isPolicyEditorEditable()) return;
         String[] labels = presetLabels(section);
         int current = currentPresetIndex(section);
-        new MaterialAlertDialogBuilder(this)
+        showTrackedDialog(new MaterialAlertDialogBuilder(this)
                 .setTitle(sectionTitle(section))
                 .setSingleChoiceItems(labels, current, (dialog, which) -> {
                     dialog.dismiss();
@@ -412,7 +443,21 @@ public final class ResidencyPolicyActivity extends AppCompatActivity {
                     }
                 })
                 .setNegativeButton(R.string.cancel, null)
-                .show();
+                .create());
+    }
+
+    private void applySectionResult(
+            ResidencyPolicyEditorContract.Section expected, Intent data) {
+        try {
+            workingDraft = ResidencyPolicyEditorContract.readResult(
+                    data, packageName, userId, expected);
+            updateSectionRows();
+        } catch (IllegalArgumentException exception) {
+            Snackbar.make(
+                    findViewById(android.R.id.content),
+                    R.string.residency_invalid_policy,
+                    Snackbar.LENGTH_LONG).show();
+        }
     }
 
     private void launchSectionEditor(ResidencyPolicyEditorContract.Section section) {
@@ -612,12 +657,28 @@ public final class ResidencyPolicyActivity extends AppCompatActivity {
 
     private void confirmDelete() {
         if (!existingRule || app == null) return;
-        new MaterialAlertDialogBuilder(this)
+        showTrackedDialog(new MaterialAlertDialogBuilder(this)
                 .setTitle(getString(R.string.residency_delete_title, app.label()))
                 .setMessage(R.string.residency_delete_message)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.residency_delete, (dialog, which) -> viewModel.delete())
-                .show();
+                .create());
+    }
+
+    private void showTrackedDialog(AlertDialog dialog) {
+        dismissActiveDialog();
+        dialog.setOnDismissListener(d -> {
+            if (activeDialog == dialog) activeDialog = null;
+        });
+        activeDialog = dialog;
+        dialog.show();
+    }
+
+    private void dismissActiveDialog() {
+        if (activeDialog != null) {
+            if (activeDialog.isShowing()) activeDialog.dismiss();
+            activeDialog = null;
+        }
     }
 
     void setBusy(boolean busy) {

@@ -116,7 +116,7 @@ public final class ResidencyImportActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         requestGeneration.incrementAndGet();
-        executor.shutdownNow();
+        executor.shutdown();
         super.onDestroy();
     }
 

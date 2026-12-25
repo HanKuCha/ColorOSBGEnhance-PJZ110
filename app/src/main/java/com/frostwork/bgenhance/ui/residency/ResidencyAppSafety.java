@@ -2,8 +2,8 @@ package com.frostwork.bgenhance.ui.residency;
 
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.os.Process;
 import android.os.Process;
 import java.util.Arrays;
 import java.util.Collections;
@@ -95,11 +95,31 @@ public final class ResidencyAppSafety {
                     packageName, info.uid, info.flags, context.getPackageName());
             if (direct.isRestricted()) return direct;
 
-            String[] uidPackages = context.getPackageManager().getPackagesForUid(info.uid);
+            PackageManager packageManager = context.getPackageManager();
+            PackageInfo packageInfo = loadPackageInfo(packageManager, packageName, info);
+            if (packageInfo != null && packageInfo.sharedUserId != null
+                    && !packageInfo.sharedUserId.trim().isEmpty()) {
+                return Result.restricted(Restriction.SHARED_UID);
+            }
+
+            String[] uidPackages = packageManager.getPackagesForUid(info.uid);
             if (uidPackages == null || uidPackages.length == 0) {
                 int uidUser = info.uid < 0 ? -1 : info.uid / PER_USER_RANGE;
                 int currentUser = Process.myUid() / PER_USER_RANGE;
-                if (uidUser != currentUser) return Result.allowed();
+                if (uidUser != currentUser && info.uid >= 0) {
+                    int currentUserBaseUid = currentUser * PER_USER_RANGE
+                            + (info.uid % PER_USER_RANGE);
+                    String[] basePackages = packageManager.getPackagesForUid(currentUserBaseUid);
+                    if (basePackages != null && basePackages.length > 0) {
+                        Set<String> uniqueBase = new HashSet<>(Arrays.asList(basePackages));
+                        if (uniqueBase.size() > 1) {
+                            return Result.restricted(Restriction.SHARED_UID);
+                        }
+                    }
+                    if (packageInfo != null) {
+                        return Result.allowed();
+                    }
+                }
                 return Result.restricted(Restriction.IDENTITY_UNAVAILABLE);
             }
             Set<String> uniquePackages = new HashSet<>(Arrays.asList(uidPackages));
@@ -112,6 +132,19 @@ public final class ResidencyAppSafety {
             return Result.allowed();
         } catch (RuntimeException exception) {
             return Result.restricted(Restriction.IDENTITY_UNAVAILABLE);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static PackageInfo loadPackageInfo(
+            PackageManager packageManager, String packageName, ApplicationInfo info) {
+        try {
+            return packageManager.getPackageInfo(packageName, 0);
+        } catch (PackageManager.NameNotFoundException ignored) {
+            if (info.sourceDir != null && !info.sourceDir.isEmpty()) {
+                return packageManager.getPackageArchiveInfo(info.sourceDir, 0);
+            }
+            return null;
         }
     }
 

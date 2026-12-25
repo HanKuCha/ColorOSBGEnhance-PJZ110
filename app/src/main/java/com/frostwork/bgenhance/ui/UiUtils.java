@@ -28,13 +28,16 @@ public final class UiUtils {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {
-                int appearance = dark ? 0 : WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;
-                controller.setSystemBarsAppearance(appearance,
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                int appearance = dark ? 0 : mask;
+                controller.setSystemBarsAppearance(appearance, mask);
             }
         } else if (!dark) {
+            int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             window.getDecorView().setSystemUiVisibility(
-                    window.getDecorView().getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+                    window.getDecorView().getSystemUiVisibility() | flags);
         }
     }
 }

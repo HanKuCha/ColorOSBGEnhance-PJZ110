@@ -174,8 +174,7 @@ final class DiagnosticsUidResolver implements AutoCloseable {
         try {
             String[] packageArray = packageManager.getPackagesForUid(uid);
             if (packageArray == null || packageArray.length == 0) {
-                return DiagnosticsDataSource.UidResolution.classified(
-                        uid, DiagnosticsDataSource.UidKind.UNKNOWN);
+                return resolveNonCurrentUserUidFallback(uid, uidKind);
             }
             LinkedHashSet<String> packageNames = new LinkedHashSet<>();
             for (String packageName : packageArray) {
@@ -184,8 +183,7 @@ final class DiagnosticsUidResolver implements AutoCloseable {
                 }
             }
             if (packageNames.isEmpty()) {
-                return DiagnosticsDataSource.UidResolution.classified(
-                        uid, DiagnosticsDataSource.UidKind.UNKNOWN);
+                return resolveNonCurrentUserUidFallback(uid, uidKind);
             }
             ArrayList<String> sortedPackages = new ArrayList<>(packageNames);
             Collections.sort(sortedPackages);
@@ -206,6 +204,55 @@ final class DiagnosticsUidResolver implements AutoCloseable {
             return DiagnosticsDataSource.UidResolution.classified(
                     uid, DiagnosticsDataSource.UidKind.RESOLUTION_FAILED);
         }
+    }
+
+    /**
+     * Resolves clone/profile UIDs (e.g. ColorOS user 999) when {@code PackageManager
+     * .getPackagesForUid(uid)} returns {@code null} across users, by mapping the shared
+     * {@code appId} in the current user and verifying the exact full UID in the target user
+     * via {@link ApplicationLookup}.
+     */
+    private DiagnosticsDataSource.UidResolution resolveNonCurrentUserUidFallback(
+            int uid, DiagnosticsDataSource.UidKind uidKind) {
+        if (uid < 0 || isCurrentUserUid(uid)
+                || uidKind == DiagnosticsDataSource.UidKind.SYSTEM_UID) {
+            return DiagnosticsDataSource.UidResolution.classified(
+                    uid, DiagnosticsDataSource.UidKind.UNKNOWN);
+        }
+        int currentUser = Process.myUid() / PER_USER_RANGE;
+        int currentUserBaseUid = currentUser * PER_USER_RANGE + (uid % PER_USER_RANGE);
+        String[] basePackages = packageManager.getPackagesForUid(currentUserBaseUid);
+        if (basePackages == null || basePackages.length == 0) {
+            return DiagnosticsDataSource.UidResolution.classified(
+                    uid, DiagnosticsDataSource.UidKind.UNKNOWN);
+        }
+        LinkedHashSet<String> candidates = new LinkedHashSet<>();
+        for (String pkg : basePackages) {
+            if (pkg != null && !pkg.trim().isEmpty()) candidates.add(pkg.trim());
+        }
+        if (candidates.isEmpty()) {
+            return DiagnosticsDataSource.UidResolution.classified(
+                    uid, DiagnosticsDataSource.UidKind.UNKNOWN);
+        }
+        ArrayList<String> sortedCandidates = new ArrayList<>(candidates);
+        Collections.sort(sortedCandidates);
+        boolean baseShared = sortedCandidates.size() > 1;
+        ArrayList<DiagnosticsDataSource.ResolvedApplication> confirmed = new ArrayList<>();
+        for (String pkg : sortedCandidates) {
+            DiagnosticsDataSource.ResolvedApplication resolved =
+                    resolveApplication(pkg, uid, !baseShared);
+            if (resolved.identityConfirmed) {
+                confirmed.add(resolved);
+            }
+        }
+        if (confirmed.isEmpty()) {
+            return DiagnosticsDataSource.UidResolution.classified(
+                    uid, DiagnosticsDataSource.UidKind.UNKNOWN);
+        }
+        if (confirmed.size() == 1) {
+            return DiagnosticsDataSource.UidResolution.single(uid, confirmed.get(0));
+        }
+        return DiagnosticsDataSource.UidResolution.shared(uid, confirmed);
     }
 
     private ResidencyAppItem lookupInstalledApplication(String packageName, int userId) {

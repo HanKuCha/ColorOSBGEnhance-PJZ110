@@ -71,7 +71,8 @@
 
                 <com.google.android.material.progressindicator.CircularProgressIndicator
                     android:layout_width="32dp"
-                    android:layout_height="32dp" />
+                    android:layout_height="32dp"
+                    android:indeterminate="true" />
 
                 <TextView
                     android:layout_width="wrap_content"

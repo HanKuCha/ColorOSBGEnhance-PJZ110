@@ -12,7 +12,8 @@
     <com.google.android.material.progressindicator.CircularProgressIndicator
         android:id="@+id/residency_state_progress"
         android:layout_width="40dp"
-        android:layout_height="40dp" />
+        android:layout_height="40dp"
+        android:indeterminate="true" />
 
     <TextView
         android:id="@+id/residency_state_title"

@@ -78,9 +78,15 @@ public final class ResidencyAppCatalog {
     }
 
     private List<ResidencyAppItem> loadManaged(ResidencyPolicyDocument document) {
+        Set<String> currentUserLaunchers = launcherPackages();
+        UserManager userManager = context.getSystemService(UserManager.class);
+        List<UserHandle> profiles = userManager == null
+                ? Collections.emptyList() : userManager.getUserProfiles();
         List<ResidencyAppItem> result = new ArrayList<>(document.rules().size());
         for (AppResidencyPolicy policy : document.rules()) {
-            result.add(resolve(policy.packageName(), policy.userId(), policy));
+            result.add(resolve(
+                    policy.packageName(), policy.userId(), policy,
+                    currentUserLaunchers, profiles));
         }
         sort(result);
         return Collections.unmodifiableList(result);
@@ -149,16 +155,27 @@ public final class ResidencyAppCatalog {
 
     private ResidencyAppItem resolve(
             String packageName, int userId, AppResidencyPolicy policy) {
+        return resolve(packageName, userId, policy, null, null);
+    }
+
+    private ResidencyAppItem resolve(
+            String packageName,
+            int userId,
+            AppResidencyPolicy policy,
+            Set<String> currentUserLaunchers,
+            List<UserHandle> cachedProfiles) {
         if (!AppInstanceKey.isRepresentableUserId(userId) || packageName.isEmpty()) {
             return absent(packageName, Math.max(userId, 0), policy);
         }
-        ApplicationInfo info = lookup(packageName, userId);
+        ApplicationInfo info = lookup(packageName, userId, cachedProfiles);
         if (info == null) return absent(packageName, userId, policy);
-        boolean launchable = isLaunchable(packageName, userId, info.uid);
+        boolean launchable = isLaunchable(
+                packageName, userId, info.uid, currentUserLaunchers);
         return createInstalled(info, policy, launchable);
     }
 
-    private ApplicationInfo lookup(String packageName, int userId) {
+    private ApplicationInfo lookup(
+            String packageName, int userId, List<UserHandle> cachedProfiles) {
         int currentUserId = currentUserId();
         if (userId == currentUserId) {
             try {
@@ -169,9 +186,14 @@ public final class ResidencyAppCatalog {
             }
         }
         LauncherApps launcherApps = context.getSystemService(LauncherApps.class);
-        UserManager userManager = context.getSystemService(UserManager.class);
-        if (launcherApps == null || userManager == null) return null;
-        for (UserHandle profile : userManager.getUserProfiles()) {
+        if (launcherApps == null) return null;
+        List<UserHandle> profiles = cachedProfiles;
+        if (profiles == null) {
+            UserManager userManager = context.getSystemService(UserManager.class);
+            if (userManager == null) return null;
+            profiles = userManager.getUserProfiles();
+        }
+        for (UserHandle profile : profiles) {
             if (profile == null || profile.equals(Process.myUserHandle())) continue;
             try {
                 ApplicationInfo info = launcherApps.getApplicationInfo(packageName, 0, profile);
@@ -183,8 +205,13 @@ public final class ResidencyAppCatalog {
         return null;
     }
 
-    private boolean isLaunchable(String packageName, int userId, int uid) {
-        if (userId == currentUserId()) return launcherPackages().contains(packageName);
+    private boolean isLaunchable(
+            String packageName, int userId, int uid, Set<String> currentUserLaunchers) {
+        if (userId == currentUserId()) {
+            Set<String> launchable = currentUserLaunchers != null
+                    ? currentUserLaunchers : launcherPackages();
+            return launchable.contains(packageName);
+        }
         LauncherApps launcherApps = context.getSystemService(LauncherApps.class);
         if (launcherApps == null) return false;
         UserHandle profile = UserHandle.getUserHandleForUid(uid);

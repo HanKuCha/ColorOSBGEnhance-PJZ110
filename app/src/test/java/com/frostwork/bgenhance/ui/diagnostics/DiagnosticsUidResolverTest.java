@@ -157,6 +157,54 @@ public final class DiagnosticsUidResolverTest {
     }
 
     @Test
+    public void cloneUidResolvesViaCurrentUserAppIdFallbackWhenCrossUserQueryIsNull() {
+        Application application = RuntimeEnvironment.getApplication();
+        int cloneUid = 99_900_000 + UID;
+        // Only install user-0 package so getPackagesForUid(cloneUid) returns null (real ColorOS).
+        install(application, PACKAGE, "Reader", UID);
+        DiagnosticsUidResolver resolver = new DiagnosticsUidResolver(application,
+                (packageName, userId) -> {
+                    if (PACKAGE.equals(packageName) && userId == 999) {
+                        return new ResidencyAppItem("Reader Clone", PACKAGE, 999, cloneUid,
+                                true, false, true, ResidencyAppSafety.Result.allowed(), null);
+                    }
+                    return null;
+                });
+        try {
+            DiagnosticsDataSource.UidResolution resolution =
+                    resolver.resolve(Set.of(cloneUid)).items.get(cloneUid);
+            assertEquals(DiagnosticsDataSource.UidKind.SINGLE_APPLICATION, resolution.kind);
+            assertEquals(1, resolution.applications.size());
+            DiagnosticsDataSource.ResolvedApplication resolved = resolution.applications.get(0);
+            assertEquals(PACKAGE, resolved.packageName);
+            assertEquals(999, resolved.userId);
+            assertEquals("Reader Clone", resolved.displayName);
+            assertTrue(resolved.identityConfirmed);
+            assertTrue(resolved.manageable);
+            assertFalse(resolved.currentUser);
+        } finally {
+            resolver.close();
+        }
+    }
+
+    @Test
+    public void cloneUidFallbackReturnsUnknownWhenCloneAppIsNotInstalled() {
+        Application application = RuntimeEnvironment.getApplication();
+        int cloneUid = 99_900_000 + UID;
+        install(application, PACKAGE, "Reader", UID);
+        DiagnosticsUidResolver resolver = new DiagnosticsUidResolver(application,
+                (packageName, userId) -> null);
+        try {
+            DiagnosticsDataSource.UidResolution resolution =
+                    resolver.resolve(Set.of(cloneUid)).items.get(cloneUid);
+            assertEquals(DiagnosticsDataSource.UidKind.UNKNOWN, resolution.kind);
+            assertTrue(resolution.applications.isEmpty());
+        } finally {
+            resolver.close();
+        }
+    }
+
+    @Test
     public void packageBroadcastInvalidatesTheFullUidCache() {
         Application application = RuntimeEnvironment.getApplication();
         int uid = UID + 2;

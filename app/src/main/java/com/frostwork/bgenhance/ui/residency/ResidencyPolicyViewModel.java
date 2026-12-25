@@ -210,6 +210,6 @@ public final class ResidencyPolicyViewModel implements AutoCloseable {
         closed = true;
         generation++;
         listener = null;
-        executor.shutdownNow();
+        executor.shutdown();
     }
 }
