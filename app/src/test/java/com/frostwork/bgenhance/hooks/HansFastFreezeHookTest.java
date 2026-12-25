@@ -77,16 +77,38 @@ public final class HansFastFreezeHookTest {
     }
 
     @Test
-    public void installSucceedsWithColorOs17FastFreezeEnterTerminal() {
+    public void installSucceedsWithColorOs17FastFreezeEnterTerminalAndReasonCandidates() {
         String cgroupClass = "com.android.server.hans.freeze.HansCGroup";
+        String sceneClass = "com.android.server.hans.scene.HansSceneManager";
         ClassLoader loader = InMemoryFixtureClassLoader.compile(
                 HansSceneManager.class.getClassLoader(),
-                Map.of(cgroupClass,
+                Map.of(
+                        cgroupClass,
                         "package com.android.server.hans.freeze;\n"
                                 + "public class HansCGroup {\n"
                                 + "    public void fastFreezeEnter(int uid, String reason) {}\n"
+                                + "}\n",
+                        sceneClass,
+                        "package com.android.server.hans.scene;\n"
+                                + "import android.util.SparseArray;\n"
+                                + "import java.util.ArrayList;\n"
+                                + "public class HansSceneManager {\n"
+                                + "    private String enterFastFreezer("
+                                + "int uid, String pkg, int level, String reason) {\n"
+                                + "        return pkg;\n"
+                                + "    }\n"
+                                + "    private ArrayList<Object> fastFreezeAppList("
+                                + "String reason, SparseArray<Object> candidates) {\n"
+                                + "        return new ArrayList<>();\n"
+                                + "    }\n"
+                                + "    static Bridge enterFastFreezer() {\n"
+                                + "        return (m, u, p, l, r) -> m.enterFastFreezer(u, p, l, r);\n"
+                                + "    }\n"
+                                + "    interface Bridge {\n"
+                                + "        String call(HansSceneManager m, int u, String p, int l, String r);\n"
+                                + "    }\n"
                                 + "}\n"),
-                Set.of(cgroupClass));
+                Set.of(cgroupClass, sceneClass));
         ExactInstaller installer = new ExactInstaller();
         RecordingDeoptimizer deoptimizer = new RecordingDeoptimizer(true, true);
         HansFastFreezeHook hook = new HansFastFreezeHook(
@@ -101,6 +123,26 @@ public final class HansFastFreezeHookTest {
         assertEquals(2, installer.calls.get());
         assertEquals(List.of(1, 1), installer.matches);
         assertEquals(2, deoptimizer.methods.size());
+    }
+
+    @Test
+    public void nullCandidateListPassesThroughWithoutDecisionOrFailure() throws Throwable {
+        AtomicInteger decisions = new AtomicInteger();
+        RecordingDiagnostics diagnostics = new RecordingDiagnostics();
+        HansFastFreezeHook hook = activeHook(target -> {
+            decisions.incrementAndGet();
+            return blockedDecision(target, Map.of(PACKAGE, UID));
+        }, diagnostics);
+        Object scene = new HansSceneManager();
+        FakeChain candidates = FakeChain.returning(null, scene);
+        FakeChain entry = FakeChain.calling(
+                scene, () -> hook.interceptCandidates(candidates));
+
+        assertSame(null, hook.interceptEntry(entry));
+        assertEquals(1, entry.proceedCalls());
+        assertEquals(1, candidates.proceedCalls());
+        assertEquals(0, decisions.get());
+        assertTrue(diagnostics.failures.isEmpty());
     }
 
     @Test

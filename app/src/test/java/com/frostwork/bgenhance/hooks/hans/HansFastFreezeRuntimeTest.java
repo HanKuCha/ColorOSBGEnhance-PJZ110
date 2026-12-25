@@ -242,6 +242,139 @@ public final class HansFastFreezeRuntimeTest {
         assertEquals("all=AVAILABLE", fallbackMatrix.unavailableSummary());
     }
 
+    @Test
+    public void supportsColorOs17FastFreezeAppListSignatureAndRejectsDecoys() throws Exception {
+        ClassLoader loader = colorOs17SceneLoader(COLOROS17_SCENE_WITH_DECOYS);
+        CapabilityMatrix matrix = HansFastFreezeRuntime.inspect(loader);
+
+        assertTrue(matrix.summary(), matrix.allAvailable());
+        Class<?> scene = Class.forName(HansFastFreezeRuntime.SCENE_CLASS, false, loader);
+        Method candidates = matrix.methodOrNull(Capability.FILTER_FAST_FREEZER_CANDIDATES);
+        assertNotNull(candidates);
+        assertEquals(scene, candidates.getDeclaringClass());
+        assertEquals("fastFreezeAppList", candidates.getName());
+        assertEquals(ArrayList.class, candidates.getReturnType());
+        assertTrue(Modifier.isPrivate(candidates.getModifiers()));
+        assertFalse(Modifier.isStatic(candidates.getModifiers()));
+        assertArrayEquals(
+                new Class<?>[]{String.class, SparseArray.class},
+                candidates.getParameterTypes());
+
+        int matches = 0;
+        for (Method candidate : scene.getDeclaredMethods()) {
+            if (HansFastFreezeRuntime.matches(
+                    Capability.FILTER_FAST_FREEZER_CANDIDATES, candidate)) {
+                matches++;
+                assertEquals(candidates, candidate);
+            }
+        }
+        assertEquals(1, matches);
+        assertFalse(HansFastFreezeRuntime.matches(
+                Capability.FILTER_FAST_FREEZER_CANDIDATES,
+                scene.getDeclaredMethod("fastFreezeAppList", CharSequence.class, SparseArray.class)));
+        assertFalse(HansFastFreezeRuntime.matches(
+                Capability.FILTER_FAST_FREEZER_CANDIDATES,
+                scene.getDeclaredMethod("fastFreezeAppList", String.class, java.util.List.class)));
+        assertFalse(HansFastFreezeRuntime.matches(
+                Capability.FILTER_FAST_FREEZER_CANDIDATES,
+                scene.getDeclaredMethod("fastFreezeAppList", String.class, Object.class)));
+    }
+
+    @Test
+    public void fallsBackToModernFastFreezeAppListWhenLegacySignatureIsInvalid() {
+        ClassLoader fallbackLoader = colorOs17SceneLoader(
+                "package com.android.server.hans.scene;\n"
+                        + "import android.util.SparseArray;\n"
+                        + "import java.util.ArrayList;\n"
+                        + "import java.util.List;\n"
+                        + "public class HansSceneManager {\n"
+                        + "    private String enterFastFreezer("
+                        + "int uid, String pkg, int level, String reason) { return pkg; }\n"
+                        + "    static Bridge enterFastFreezer() {\n"
+                        + "        return (m, u, p, l, r) -> m.enterFastFreezer(u, p, l, r);\n"
+                        + "    }\n"
+                        + "    public List<Object> fastFreezeAppList(SparseArray<Object> c) {\n"
+                        + "        return new ArrayList<>();\n"
+                        + "    }\n"
+                        + "    private ArrayList<Object> fastFreezeAppList("
+                        + "String reason, SparseArray<Object> c) {\n"
+                        + "        return new ArrayList<>();\n"
+                        + "    }\n"
+                        + "    interface Bridge {\n"
+                        + "        String call(HansSceneManager m, int u, String p, int l, String r);\n"
+                        + "    }\n"
+                        + "}\n");
+        CapabilityMatrix fallbackMatrix = HansFastFreezeRuntime.inspect(fallbackLoader);
+        assertTrue(fallbackMatrix.summary(), fallbackMatrix.allAvailable());
+        assertArrayEquals(
+                new Class<?>[]{String.class, SparseArray.class},
+                fallbackMatrix.methodOrNull(Capability.FILTER_FAST_FREEZER_CANDIDATES)
+                        .getParameterTypes());
+
+        ClassLoader invalidOnlyLoader = colorOs17SceneLoader(
+                "package com.android.server.hans.scene;\n"
+                        + "import android.util.SparseArray;\n"
+                        + "import java.util.ArrayList;\n"
+                        + "public class HansSceneManager {\n"
+                        + "    private String enterFastFreezer("
+                        + "int uid, String pkg, int level, String reason) { return pkg; }\n"
+                        + "    static Bridge enterFastFreezer() {\n"
+                        + "        return (m, u, p, l, r) -> m.enterFastFreezer(u, p, l, r);\n"
+                        + "    }\n"
+                        + "    public ArrayList<Object> fastFreezeAppList("
+                        + "String reason, SparseArray<Object> c) {\n"
+                        + "        return new ArrayList<>();\n"
+                        + "    }\n"
+                        + "    interface Bridge {\n"
+                        + "        String call(HansSceneManager m, int u, String p, int l, String r);\n"
+                        + "    }\n"
+                        + "}\n");
+        CapabilityMatrix invalidMatrix = HansFastFreezeRuntime.inspect(invalidOnlyLoader);
+        assertFalse(invalidMatrix.allAvailable());
+        assertEquals(Status.INVALID_SIGNATURE,
+                invalidMatrix.status(Capability.FILTER_FAST_FREEZER_CANDIDATES));
+        assertEquals("candidates=INVALID_SIGNATURE", invalidMatrix.unavailableSummary());
+    }
+
+    private static ClassLoader colorOs17SceneLoader(String source) {
+        return InMemoryFixtureClassLoader.compile(
+                HansSceneManager.class.getClassLoader(),
+                Map.of(HansFastFreezeRuntime.SCENE_CLASS, source),
+                Set.of(HansFastFreezeRuntime.SCENE_CLASS));
+    }
+
+    private static final String COLOROS17_SCENE_WITH_DECOYS =
+            "package com.android.server.hans.scene;\n"
+                    + "import android.util.SparseArray;\n"
+                    + "import java.util.ArrayList;\n"
+                    + "import java.util.List;\n"
+                    + "public class HansSceneManager {\n"
+                    + "    private String enterFastFreezer("
+                    + "int uid, String pkg, int level, String reason) { return pkg; }\n"
+                    + "    static Bridge enterFastFreezer() {\n"
+                    + "        return (m, u, p, l, r) -> m.enterFastFreezer(u, p, l, r);\n"
+                    + "    }\n"
+                    + "    private ArrayList<Object> fastFreezeAppList("
+                    + "String reason, SparseArray<Object> candidates) {\n"
+                    + "        return new ArrayList<>();\n"
+                    + "    }\n"
+                    + "    private ArrayList<Object> fastFreezeAppList("
+                    + "CharSequence reason, SparseArray<Object> candidates) {\n"
+                    + "        return new ArrayList<>();\n"
+                    + "    }\n"
+                    + "    private List<Object> fastFreezeAppList("
+                    + "String reason, List<Object> candidates) {\n"
+                    + "        return candidates;\n"
+                    + "    }\n"
+                    + "    private static ArrayList<Object> fastFreezeAppList("
+                    + "String reason, Object candidates) {\n"
+                    + "        return new ArrayList<>();\n"
+                    + "    }\n"
+                    + "    interface Bridge {\n"
+                    + "        String call(HansSceneManager m, int u, String p, int l, String r);\n"
+                    + "    }\n"
+                    + "}\n";
+
     private static ClassLoader colorOs17CgroupLoader(String source) {
         return InMemoryFixtureClassLoader.compile(
                 HansSceneManager.class.getClassLoader(),
