@@ -171,6 +171,60 @@ public final class DiagnosticsBridgeStartupHookTest {
         assertNull(DiagnosticsBridgeStartupHook.resolveProviderInfoField(null));
     }
 
+    @Test
+    public void rejectsCloneUserAndMismatchedProviderPackage() {
+        ApplicationInfo user0App = new ApplicationInfo();
+        user0App.packageName = MODULE_PACKAGE;
+        user0App.uid = 10_200;
+
+        ProviderInfo bridgeProvider = new ProviderInfo();
+        bridgeProvider.packageName = MODULE_PACKAGE;
+        bridgeProvider.name = PROVIDER_CLASS;
+        bridgeProvider.authority = PROVIDER_AUTHORITY;
+        bridgeProvider.applicationInfo = user0App;
+
+        assertTrue(DiagnosticsBridgeStartupHook.isDiagnosticsBridgeProvider(
+                Process.SYSTEM_UID, bridgeProvider));
+
+        ApplicationInfo cloneApp = new ApplicationInfo();
+        cloneApp.packageName = MODULE_PACKAGE;
+        cloneApp.uid = 999 * 100_000 + 10_200;
+        assertFalse(DiagnosticsBridgeStartupHook.isDiagnosticsBridgeRequest(
+                Process.SYSTEM_UID, cloneApp, bridgeProvider));
+
+        ProviderInfo spoofedPackage = new ProviderInfo();
+        spoofedPackage.packageName = "com.example.spoof";
+        spoofedPackage.name = PROVIDER_CLASS;
+        spoofedPackage.authority = PROVIDER_AUTHORITY;
+        spoofedPackage.applicationInfo = user0App;
+        assertFalse(DiagnosticsBridgeStartupHook.isDiagnosticsBridgeProvider(
+                Process.SYSTEM_UID, spoofedPackage));
+    }
+
+    @Test
+    public void matchesContentProviderHelperExtSignatures() throws Exception {
+        Method hookHans = FakeContentProviderHelperExt.class.getDeclaredMethod(
+                "hookHansProviderIfNeeded",
+                ProviderInfo.class,
+                int.class,
+                int.class,
+                String.class,
+                ContentProviderRecord.class);
+        assertTrue(DiagnosticsBridgeStartupHook.matchesHookHansProvider(hookHans));
+        assertFalse(DiagnosticsBridgeStartupHook.matchesInterceptStartProvider(hookHans));
+    }
+
+    private static final class FakeContentProviderHelperExt {
+        public boolean hookHansProviderIfNeeded(
+                ProviderInfo info,
+                int callingPid,
+                int callingUid,
+                String callingPackage,
+                ContentProviderRecord cpr) {
+            return false;
+        }
+    }
+
     private static final class ModernProviderRecord {
         private final ProviderInfo mProviderInfo;
 

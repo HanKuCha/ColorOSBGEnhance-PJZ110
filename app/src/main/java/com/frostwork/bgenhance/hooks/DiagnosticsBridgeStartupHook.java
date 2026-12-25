@@ -16,6 +16,10 @@ import java.lang.reflect.Modifier;
 public final class DiagnosticsBridgeStartupHook implements FeatureHook {
     private static final String CLASS_NAME =
             "com.android.server.am.OplusAppStartupManager";
+    private static final String CPH_EXT_CLASS =
+            "com.android.server.am.ContentProviderHelperExtImpl";
+    private static final String AMS_CLASS =
+            "com.android.server.am.ActivityManagerService";
     private static final String PROCESS_RECORD_CLASS =
             "com.android.server.am.ProcessRecord";
     private static final String PROVIDER_RECORD_CLASS =
@@ -27,9 +31,11 @@ public final class DiagnosticsBridgeStartupHook implements FeatureHook {
     private static final String XPOSED_PROVIDER_AUTHORITY =
             BridgeContract.MODULE_PACKAGE + ".XposedService";
     private static final String[] PROVIDER_INFO_FIELD_NAMES = {"info", "mProviderInfo"};
+    private static final int PER_USER_RANGE = 100_000;
 
     private volatile Field providerInfoField;
     private volatile boolean accessorPrepared = true;
+    private volatile boolean active;
 
     @Override
     public String hookTargetId() {
@@ -42,12 +48,41 @@ public final class DiagnosticsBridgeStartupHook implements FeatureHook {
     }
 
     @Override
+    public void shutdown() {
+        active = false;
+    }
+
+    @Override
     public String install(ClassLoader loader) {
+        active = false;
         providerInfoField = null;
         accessorPrepared = true;
         int count = HookUtils.hookMatching(
                 CLASS_NAME, loader, this::isTarget, this::intercept);
-        return status(count, accessorPrepared);
+        String baseStatus = status(count, accessorPrepared);
+        if (!baseStatus.startsWith("INSTALLED")) {
+            return baseStatus;
+        }
+        int cphCount = installOptionalContentProviderExt(loader);
+        active = true;
+        return cphCount > 0 ? baseStatus + ",cph=" + cphCount : baseStatus;
+    }
+
+    private int installOptionalContentProviderExt(ClassLoader loader) {
+        int total = 0;
+        int startCount = HookUtils.hookMatching(
+                CPH_EXT_CLASS,
+                loader,
+                DiagnosticsBridgeStartupHook::matchesInterceptStartProvider,
+                this::interceptStartProvider);
+        if (startCount > 0) total += startCount;
+        int hansCount = HookUtils.hookMatching(
+                CPH_EXT_CLASS,
+                loader,
+                DiagnosticsBridgeStartupHook::matchesHookHansProvider,
+                this::interceptHansProvider);
+        if (hansCount > 0) total += hansCount;
+        return total;
     }
 
     private boolean isTarget(Method method) {
@@ -100,12 +135,69 @@ public final class DiagnosticsBridgeStartupHook implements FeatureHook {
                 && parameters[4] == int.class;
     }
 
+    static boolean matchesInterceptStartProvider(Method method) {
+        if (method == null
+                || !"interceptStartProvider".equals(method.getName())
+                || method.getReturnType() != boolean.class
+                || !Modifier.isPublic(method.getModifiers())
+                || Modifier.isStatic(method.getModifiers())) {
+            return false;
+        }
+        Class<?>[] p = method.getParameterTypes();
+        return p.length == 6
+                && AMS_CLASS.equals(p[0].getName())
+                && p[1] == ProviderInfo.class
+                && p[2] == int.class
+                && p[3] == String.class
+                && PROCESS_RECORD_CLASS.equals(p[4].getName())
+                && PROVIDER_RECORD_CLASS.equals(p[5].getName());
+    }
+
+    static boolean matchesHookHansProvider(Method method) {
+        if (method == null
+                || !"hookHansProviderIfNeeded".equals(method.getName())
+                || method.getReturnType() != boolean.class
+                || !Modifier.isPublic(method.getModifiers())
+                || Modifier.isStatic(method.getModifiers())) {
+            return false;
+        }
+        Class<?>[] p = method.getParameterTypes();
+        return p.length == 5
+                && p[0] == ProviderInfo.class
+                && p[1] == int.class
+                && p[2] == int.class
+                && p[3] == String.class
+                && PROVIDER_RECORD_CLASS.equals(p[4].getName());
+    }
+
     private Object intercept(XposedInterface.Chain chain) throws Throwable {
+        if (!active) return chain.proceed();
         int callingUid = HookUtils.intArg(chain, 4, -1);
         ApplicationInfo applicationInfo = applicationInfo(HookUtils.objectArg(chain, 2));
         ProviderInfo providerInfo = providerInfo(HookUtils.objectArg(chain, 1));
         return complete(chain::proceed,
                 isDiagnosticsBridgeRequest(callingUid, applicationInfo, providerInfo));
+    }
+
+    private Object interceptStartProvider(XposedInterface.Chain chain) throws Throwable {
+        if (!active) return chain.proceed();
+        ProviderInfo providerInfo = providerInfoArg(HookUtils.objectArg(chain, 1));
+        int callingUid = HookUtils.intArg(chain, 2, -1);
+        return complete(chain::proceed, isDiagnosticsBridgeProvider(callingUid, providerInfo));
+    }
+
+    private Object interceptHansProvider(XposedInterface.Chain chain) throws Throwable {
+        if (!active) return chain.proceed();
+        ProviderInfo providerInfo = providerInfoArg(HookUtils.objectArg(chain, 0));
+        int callingUid = HookUtils.intArg(chain, 2, -1);
+        if (!isDiagnosticsBridgeProvider(callingUid, providerInfo)) {
+            return chain.proceed();
+        }
+        Object result = chain.proceed();
+        if (Boolean.TRUE.equals(result)) {
+            return Boolean.FALSE;
+        }
+        return result;
     }
 
     private ProviderInfo providerInfo(Object providerRecord) {
@@ -119,13 +211,29 @@ public final class DiagnosticsBridgeStartupHook implements FeatureHook {
         }
     }
 
+    private static ProviderInfo providerInfoArg(Object value) {
+        return value instanceof ProviderInfo ? (ProviderInfo) value : null;
+    }
+
     private static ApplicationInfo applicationInfo(Object value) {
         return value instanceof ApplicationInfo ? (ApplicationInfo) value : null;
+    }
+
+    static boolean isDiagnosticsBridgeProvider(int callingUid, ProviderInfo providerInfo) {
+        if (providerInfo == null) return false;
+        return isDiagnosticsBridgeRequest(callingUid, providerInfo.applicationInfo, providerInfo);
     }
 
     static boolean isDiagnosticsBridgeRequest(
             int callingUid, ApplicationInfo applicationInfo, ProviderInfo providerInfo) {
         if (applicationInfo == null || providerInfo == null) return false;
+        if (applicationInfo.uid < 0 || (applicationInfo.uid / PER_USER_RANGE) != 0) {
+            return false;
+        }
+        if (providerInfo.packageName != null
+                && !BridgeContract.MODULE_PACKAGE.equals(providerInfo.packageName)) {
+            return false;
+        }
         return matchesIdentity(
                 callingUid,
                 applicationInfo.packageName,
