@@ -97,6 +97,8 @@ public final class ResidencyDecisionPolicyMatrixTest {
                 managedTarget(), FreezeSource.NORMAL));
 
         assertEquals(FreezeDecision.Action.BLOCK_FREEZE, blocked.effectiveAction());
+        assertEquals(0L, blocked.rToMDelayMs());
+        assertEquals(0L, blocked.mToFDelayMs());
         assertEquals(DecisionReason.POLICY_BLOCKS_FREEZE, blocked.trace().reason());
         assertEquals(FreezeDecision.Action.APPLY_CUSTOM_TIMING, timed.effectiveAction());
         assertEquals(12_000L, timed.rToMDelayMs());
@@ -322,10 +324,19 @@ public final class ResidencyDecisionPolicyMatrixTest {
         for (WakeSource source : WakeSource.values()) {
             WakeDecision decision = engine.decideWake(new WakeContext(
                     managedTarget(), source));
-            assertEquals(source.name(), WakeDecision.Action.ALLOW_WAKE,
-                    decision.effectiveAction());
-            assertEquals(source.name(), DecisionReason.FULL_EXEMPTION,
-                    decision.trace().reason());
+            if (source.isAlwaysAllowed()) {
+                assertEquals(source.name(), WakeDecision.Action.ALLOW_SYSTEM,
+                        decision.effectiveAction());
+                assertEquals(source.name(), DecisionReason.SAFE_WAKE_SOURCE,
+                        decision.trace().reason());
+            } else {
+                assertEquals(source.name(), WakeDecision.Action.ALLOW_WAKE,
+                        decision.effectiveAction());
+                assertEquals(source.name(), DecisionReason.FULL_EXEMPTION,
+                        decision.trace().reason());
+            }
+            assertEquals(source.name(), DecisionDisposition.PASS_THROUGH,
+                    decision.trace().disposition());
         }
     }
 
@@ -375,6 +386,40 @@ public final class ResidencyDecisionPolicyMatrixTest {
         assertRefreezeDelay(engine, WakeSource.BROADCAST, 60_000L);
         assertRefreezeDelay(engine, WakeSource.JOB_SYNC, 70_000L);
         assertRefreezeDelay(engine, WakeSource.CONNECTIVITY, 10_000L);
+    }
+
+    @Test
+    public void refreezeFallsBackToDefaultDelayAndPassesThroughWhenZero() {
+        RefreezePolicy fallbackRefreeze = new RefreezePolicy(
+                RefreezeMode.AFTER_WAKE,
+                15_000L, 0L, 30_000L, 0L, 0L, 0L, 0L);
+        ResidencyDecisionEngine fallbackEngine = engine(customPolicy(
+                KillPolicy.none(),
+                FreezePolicy.followSystem(),
+                WakePolicy.allowAll(),
+                ResourcePolicy.followSystem(),
+                fallbackRefreeze));
+
+        assertRefreezeDelay(fallbackEngine, WakeSource.PACKET, 15_000L);
+        assertRefreezeDelay(fallbackEngine, WakeSource.ALARM, 30_000L);
+
+        RefreezePolicy sparseRefreeze = new RefreezePolicy(
+                RefreezeMode.AFTER_WAKE,
+                0L, 20_000L, 0L, 0L, 0L, 0L, 0L);
+        ResidencyDecisionEngine sparseEngine = engine(customPolicy(
+                KillPolicy.none(),
+                FreezePolicy.followSystem(),
+                WakePolicy.allowAll(),
+                ResourcePolicy.followSystem(),
+                sparseRefreeze));
+
+        assertRefreezeDelay(sparseEngine, WakeSource.PACKET, 20_000L);
+        RefreezeDecision zeroDelay = sparseEngine.decideRefreeze(new RefreezeContext(
+                managedTarget(), WakeSource.ALARM));
+        assertEquals(RefreezeDecision.Action.ALLOW_SYSTEM, zeroDelay.effectiveAction());
+        assertEquals(0L, zeroDelay.delayMs());
+        assertEquals(DecisionDisposition.PASS_THROUGH, zeroDelay.trace().disposition());
+        assertEquals(DecisionReason.REFREEZE_FOLLOWS_SYSTEM, zeroDelay.trace().reason());
     }
 
     @Test

@@ -52,7 +52,7 @@ public final class ResidencyDecisionReporterTest {
 
         RuntimeConfigSnapshot enabled = snapshot(true, false);
         assertEquals("passed", ResidencyDecisionReporter.resultFor(
-                decision(enabled, index(enabled), "com.example.reporter.unmanaged")));
+                decision(enabled, index(enabled), "com.example.reporter.unmanaged", UID + 1)));
         assertEquals("fail_open", ResidencyDecisionReporter.resultFor(
                 decision(enabled, ResidencyIdentityIndex.invalidated(), PACKAGE)));
     }
@@ -72,6 +72,7 @@ public final class ResidencyDecisionReporterTest {
         RuntimeConfigSnapshot passThrough = snapshot(true, false);
         RuntimeConfigSnapshot blocked = freezeSnapshot(false);
         RuntimeConfigSnapshot dryRun = freezeSnapshot(true);
+        RuntimeConfigSnapshot customTimingDryRun = freezeControlSnapshot(true, true, false);
 
         assertEquals("passed", ResidencyDecisionReporter.resultFor(
                 freezeDecision(passThrough, index(passThrough), PACKAGE)));
@@ -79,6 +80,8 @@ public final class ResidencyDecisionReporterTest {
                 freezeDecision(blocked, index(blocked), PACKAGE)));
         assertEquals("observed", ResidencyDecisionReporter.resultFor(
                 freezeDecision(dryRun, index(dryRun), PACKAGE)));
+        assertEquals("passed", ResidencyDecisionReporter.resultFor(
+                freezeDecision(customTimingDryRun, index(customTimingDryRun), PACKAGE)));
         assertEquals("fail_open", ResidencyDecisionReporter.resultFor(
                 freezeDecision(blocked, ResidencyIdentityIndex.invalidated(), PACKAGE)));
     }
@@ -134,13 +137,20 @@ public final class ResidencyDecisionReporterTest {
     }
 
     @Test
-    public void mapsRefreezeDisabledDryRunSystemAndFailOpenResults() {
-        RuntimeConfigSnapshot disabled = refreezeSnapshot(RefreezeMode.DISABLED, false);
-        RuntimeConfigSnapshot dryRun = refreezeSnapshot(RefreezeMode.DISABLED, true);
-        RuntimeConfigSnapshot system = refreezeSnapshot(RefreezeMode.SYSTEM, false);
+    public void mapsRefreezeDisabledScheduledDryRunSystemAndFailOpenResults() {
+        RuntimeConfigSnapshot disabled = refreezeSnapshot(RefreezeMode.DISABLED, 0L, false);
+        RuntimeConfigSnapshot scheduled = refreezeSnapshot(RefreezeMode.AFTER_WAKE, 30_000L, false);
+        RuntimeConfigSnapshot scheduledDryRun = refreezeSnapshot(
+                RefreezeMode.AFTER_WAKE, 30_000L, true);
+        RuntimeConfigSnapshot dryRun = refreezeSnapshot(RefreezeMode.DISABLED, 0L, true);
+        RuntimeConfigSnapshot system = refreezeSnapshot(RefreezeMode.SYSTEM, 0L, false);
 
         assertEquals(DiagnosticsResult.BLOCKED, ResidencyDecisionReporter.resultFor(
                 refreezeDecision(disabled, index(disabled))));
+        assertEquals(DiagnosticsResult.APPLIED, ResidencyDecisionReporter.resultFor(
+                refreezeDecision(scheduled, index(scheduled))));
+        assertEquals(DiagnosticsResult.OBSERVED, ResidencyDecisionReporter.resultFor(
+                refreezeDecision(scheduledDryRun, index(scheduledDryRun))));
         assertEquals(DiagnosticsResult.OBSERVED, ResidencyDecisionReporter.resultFor(
                 refreezeDecision(dryRun, index(dryRun))));
         assertEquals(DiagnosticsResult.PASSED, ResidencyDecisionReporter.resultFor(
@@ -185,8 +195,16 @@ public final class ResidencyDecisionReporterTest {
             RuntimeConfigSnapshot snapshot,
             ResidencyIdentityIndex index,
             String packageName) {
+        return decision(snapshot, index, packageName, UID);
+    }
+
+    private static KillDecision decision(
+            RuntimeConfigSnapshot snapshot,
+            ResidencyIdentityIndex index,
+            String packageName,
+            int uid) {
         return new ResidencyDecisionEngine(snapshot, index).decideKill(new KillContext(
-                new ResidencyTarget(packageName, UID, -1),
+                new ResidencyTarget(packageName, uid, -1),
                 KillContext.Path.OGUARD_KILL,
                 FeatureIds.OGUARD_KILL,
                 HookTargetIds.OGUARD_KILL));
@@ -302,7 +320,7 @@ public final class ResidencyDecisionReporterTest {
     }
 
     private static RuntimeConfigSnapshot refreezeSnapshot(
-            RefreezeMode mode, boolean dryRun) {
+            RefreezeMode mode, long packetDelayMs, boolean dryRun) {
         AppResidencyPolicy base = ResidencyPresets.create(PACKAGE, ResidencyMode.CUSTOM);
         AppResidencyPolicy policy = new AppResidencyPolicy(
                 PACKAGE,
@@ -312,7 +330,7 @@ public final class ResidencyDecisionReporterTest {
                 base.freezePolicy(),
                 base.wakePolicy(),
                 base.resourcePolicy(),
-                new RefreezePolicy(mode, 0L, 0L, 0L, 0L, 0L, 0L, 0L));
+                new RefreezePolicy(mode, 0L, packetDelayMs, 0L, 0L, 0L, 0L, 0L));
         return RuntimeConfigSnapshot.available(
                 1L, true, true, dryRun, 2L, Map.of(PACKAGE, policy));
     }

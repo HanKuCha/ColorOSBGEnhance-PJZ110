@@ -98,9 +98,29 @@ public final class ResidencyIdentityIndexTest {
     }
 
     @Test
-    public void uidScopedResolutionFailsOpenForAnUnverifiedUserUid() {
+    public void uidScopedResolutionIsolatesUnmanagedUserCloneFromPrimaryPolicy() {
         AppResidencyPolicy first = ResidencyPresets.create(FIRST, ResidencyMode.BALANCED);
         RuntimeConfigSnapshot snapshot = snapshot(7L, first);
+        ResidencyIdentityIndex index = ResidencyIdentityIndex.build(
+                snapshot, Map.of(FIRST, FIRST_UID));
+
+        ResidencyIdentityResolution result = index.resolveUidScoped(
+                new ResidencyTarget(FIRST, USER_TEN_FIRST_UID, 20_201));
+
+        assertEquals(IdentityResolutionStatus.UNMANAGED, result.status());
+        assertFalse(result.hasManagedPolicy());
+        assertEquals(USER_TEN_FIRST_UID, result.target().uid());
+    }
+
+    @Test
+    public void uidScopedResolutionFailsOpenForManagedCloneWithUnverifiedUid() {
+        AppResidencyPolicy primary = ResidencyPresets.create(FIRST, ResidencyMode.BALANCED);
+        AppResidencyPolicy userTen = ResidencyPresets.create(FIRST, 10, ResidencyMode.ACTIVE);
+        Map<String, AppResidencyPolicy> policies = new LinkedHashMap<>();
+        policies.put(primary.instanceKey().encode(), primary);
+        policies.put(userTen.instanceKey().encode(), userTen);
+        RuntimeConfigSnapshot snapshot = RuntimeConfigSnapshot.available(
+                1L, true, true, false, 7L, policies);
         ResidencyIdentityIndex index = ResidencyIdentityIndex.build(
                 snapshot, Map.of(FIRST, FIRST_UID));
 
@@ -178,27 +198,44 @@ public final class ResidencyIdentityIndexTest {
         ResidencyIdentityIndex index = ResidencyIdentityIndex.build(
                 snapshot, Map.of(SECOND, SHARED_UID));
 
-        ResidencyIdentityResolution result = index.resolveUidScoped(
+        ResidencyIdentityResolution mismatch = index.resolveUidScoped(
                 new ResidencyTarget(FIRST, SHARED_UID, 20_201));
+        ResidencyIdentityResolution unverified = index.resolveUidScoped(
+                new ResidencyTarget(FIRST, 10_999, 20_201));
 
-        assertEquals(IdentityResolutionStatus.UNKNOWN, result.status());
-        assertFalse(result.hasManagedPolicy());
-        assertEquals(1, result.candidatePackages().size());
-        assertTrue(result.candidatePackages().contains(FIRST));
+        assertEquals(IdentityResolutionStatus.UID_MISMATCH, mismatch.status());
+        assertFalse(mismatch.hasManagedPolicy());
+        assertEquals(1, mismatch.candidatePackages().size());
+        assertTrue(mismatch.candidatePackages().contains(FIRST));
+        assertEquals(IdentityResolutionStatus.UNKNOWN, unverified.status());
+        assertFalse(unverified.hasManagedPolicy());
     }
 
     @Test
-    public void uidScopedResolutionPassesThroughUnmanagedPackageHint() {
+    public void uidScopedResolutionDetectsMismatchAndSharedConflictForUnmanagedPackageHint() {
         AppResidencyPolicy first = ResidencyPresets.create(FIRST, ResidencyMode.BALANCED);
         RuntimeConfigSnapshot snapshot = snapshot(7L, first);
-        ResidencyIdentityIndex index = ResidencyIdentityIndex.build(
+        ResidencyIdentityIndex exclusiveIndex = ResidencyIdentityIndex.build(
                 snapshot, Map.of(FIRST, FIRST_UID));
 
-        ResidencyIdentityResolution result = index.resolveUidScoped(
+        assertEquals(
+                IdentityResolutionStatus.UID_MISMATCH,
+                exclusiveIndex.resolveUidScoped(
+                        new ResidencyTarget(UNMANAGED, FIRST_UID, 20_201)).status());
+        assertEquals(
+                IdentityResolutionStatus.UNMANAGED,
+                exclusiveIndex.resolveUidScoped(
+                        new ResidencyTarget(UNMANAGED, 10_299, 20_201)).status());
+
+        Map<String, Integer> sharedUids = new LinkedHashMap<>();
+        sharedUids.put(FIRST, FIRST_UID);
+        sharedUids.put(UNMANAGED, FIRST_UID);
+        ResidencyIdentityIndex sharedIndex = ResidencyIdentityIndex.build(snapshot, sharedUids);
+        ResidencyIdentityResolution conflict = sharedIndex.resolveUidScoped(
                 new ResidencyTarget(UNMANAGED, FIRST_UID, 20_201));
 
-        assertEquals(IdentityResolutionStatus.UNMANAGED, result.status());
-        assertFalse(result.hasManagedPolicy());
+        assertEquals(IdentityResolutionStatus.SHARED_UID_CONFLICT, conflict.status());
+        assertFalse(conflict.hasManagedPolicy());
     }
 
     @Test
@@ -439,6 +476,12 @@ public final class ResidencyIdentityIndexTest {
         assertEquals(
                 IdentityResolutionStatus.UNMANAGED,
                 index.resolve(ResidencyTarget.forPackage(UNMANAGED)).status());
+        assertEquals(
+                IdentityResolutionStatus.UNKNOWN,
+                index.resolve(ResidencyTarget.forPackage("com.android.systemui")).status());
+        assertEquals(
+                IdentityResolutionStatus.UID_MISMATCH,
+                index.resolve(new ResidencyTarget(UNMANAGED, FIRST_UID, -1)).status());
         assertEquals(
                 IdentityResolutionStatus.UNKNOWN,
                 index.resolve(ResidencyTarget.forUid(19_999)).status());

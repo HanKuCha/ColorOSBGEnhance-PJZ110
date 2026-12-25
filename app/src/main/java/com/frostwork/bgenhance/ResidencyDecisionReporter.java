@@ -147,7 +147,10 @@ public final class ResidencyDecisionReporter {
         DecisionDisposition disposition = decision.trace().disposition();
         if (isUserDisabled(decision.trace())) return DiagnosticsResult.PASSED;
         if (disposition == DecisionDisposition.FAIL_OPEN) return DiagnosticsResult.FAIL_OPEN;
-        if (disposition == DecisionDisposition.DRY_RUN) return DiagnosticsResult.OBSERVED;
+        if (disposition == DecisionDisposition.DRY_RUN) {
+            return decision.policyAction() == FreezeDecision.Action.BLOCK_FREEZE
+                    ? DiagnosticsResult.OBSERVED : DiagnosticsResult.PASSED;
+        }
         return decision.blocksFreeze()
                 ? DiagnosticsResult.BLOCKED : DiagnosticsResult.PASSED;
     }
@@ -190,8 +193,13 @@ public final class ResidencyDecisionReporter {
         if (isUserDisabled(decision.trace())) return DiagnosticsResult.PASSED;
         if (disposition == DecisionDisposition.FAIL_OPEN) return DiagnosticsResult.FAIL_OPEN;
         if (disposition == DecisionDisposition.DRY_RUN) return DiagnosticsResult.OBSERVED;
-        return decision.effectiveAction() == RefreezeDecision.Action.DISABLE_REFREEZE
-                ? DiagnosticsResult.BLOCKED : DiagnosticsResult.PASSED;
+        if (decision.effectiveAction() == RefreezeDecision.Action.DISABLE_REFREEZE) {
+            return DiagnosticsResult.BLOCKED;
+        }
+        if (decision.effectiveAction() == RefreezeDecision.Action.SCHEDULE_REFREEZE) {
+            return DiagnosticsResult.APPLIED;
+        }
+        return DiagnosticsResult.PASSED;
     }
 
     static String resultFor(FreezeTimingDecision decision) {

@@ -144,7 +144,7 @@ public final class ResidencyIdentityIndexBuilderTest {
     }
 
     @Test
-    public void incompleteEnumerationStillAppliesTheVerifiedInstance() {
+    public void incompleteEnumerationAppliesExactPackageButFailsOpenForUidWideResolution() {
         FakePackageUidSource source = new FakePackageUidSource();
         source.completeUidEnumeration = false;
         source.uids.put(FIRST, FIRST_UID);
@@ -153,6 +153,7 @@ public final class ResidencyIdentityIndexBuilderTest {
         ResidencyIdentityIndex index = new ResidencyIdentityIndexBuilder(source).build(
                 snapshot(58L, FIRST));
 
+        assertFalse(index.hasCompleteUidEnumeration());
         assertEquals(
                 IdentityResolutionStatus.UNKNOWN,
                 index.resolve(ResidencyTarget.forPackage(FIRST)).status());
@@ -160,15 +161,21 @@ public final class ResidencyIdentityIndexBuilderTest {
                 IdentityResolutionStatus.EXACT_PACKAGE,
                 index.resolve(new ResidencyTarget(FIRST, FIRST_UID, -1)).status());
         assertEquals(
-                IdentityResolutionStatus.UID_SINGLE_RULE,
+                IdentityResolutionStatus.UNKNOWN,
                 index.resolve(ResidencyTarget.forUid(FIRST_UID)).status());
+        assertEquals(
+                IdentityResolutionStatus.UNKNOWN,
+                index.resolveUidScoped(new ResidencyTarget(FIRST, FIRST_UID, -1)).status());
+        assertEquals(
+                IdentityResolutionStatus.UNKNOWN,
+                index.resolve(new ResidencyTarget(UNMANAGED, FIRST_UID, -1)).status());
         assertTrue(source.sharedUidQueries.isEmpty());
     }
 
     @Test
     public void samePackageUsersMatchTheirOwnFullUids() {
         FakePackageUidSource source = new FakePackageUidSource();
-        source.completeUidEnumeration = false;
+        source.completeUidEnumeration = true;
         source.uids.put(FIRST, FIRST_UID);
         int cloneUid = 999 * 100_000 + FIRST_UID;
         source.userScopedUids.put(FIRST + "#999", cloneUid);
@@ -292,6 +299,12 @@ public final class ResidencyIdentityIndexBuilderTest {
             Set<String> result = new LinkedHashSet<>();
             for (Map.Entry<String, Integer> entry : uids.entrySet()) {
                 if (entry.getValue() == uid) result.add(entry.getKey());
+            }
+            for (Map.Entry<String, Integer> entry : userScopedUids.entrySet()) {
+                if (entry.getValue() == uid) {
+                    int hash = entry.getKey().indexOf('#');
+                    result.add(hash > 0 ? entry.getKey().substring(0, hash) : entry.getKey());
+                }
             }
             return result;
         }

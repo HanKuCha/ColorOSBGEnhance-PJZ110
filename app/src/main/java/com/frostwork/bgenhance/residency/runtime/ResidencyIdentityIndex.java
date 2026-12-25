@@ -27,6 +27,7 @@ public final class ResidencyIdentityIndex {
     private static final int FIRST_APPLICATION_UID = 10_000;
 
     private final long policyRevision;
+    private final boolean completeUidEnumeration;
     private final Map<AppInstanceKey, AppResidencyPolicy> policiesByInstance;
     private final Map<AppInstanceKey, Integer> instanceUids;
     private final Map<String, Integer> packageAppIds;
@@ -35,12 +36,14 @@ public final class ResidencyIdentityIndex {
 
     private ResidencyIdentityIndex(
             long policyRevision,
+            boolean completeUidEnumeration,
             Map<AppInstanceKey, AppResidencyPolicy> policiesByInstance,
             Map<AppInstanceKey, Integer> instanceUids,
             Map<String, Integer> packageAppIds,
             Map<Integer, Set<String>> appIdPackages,
             Map<Integer, Set<String>> uidPackages) {
         this.policyRevision = policyRevision;
+        this.completeUidEnumeration = completeUidEnumeration;
         this.policiesByInstance = policiesByInstance;
         this.instanceUids = instanceUids;
         this.packageAppIds = packageAppIds;
@@ -52,6 +55,7 @@ public final class ResidencyIdentityIndex {
     public static ResidencyIdentityIndex invalidated() {
         return new ResidencyIdentityIndex(
                 INVALIDATED_POLICY_REVISION,
+                false,
                 Collections.emptyMap(),
                 Collections.emptyMap(),
                 Collections.emptyMap(),
@@ -78,6 +82,14 @@ public final class ResidencyIdentityIndex {
             RuntimeConfigSnapshot snapshot,
             Map<String, Integer> packageUids,
             Map<Integer, Set<String>> verifiedUidPackages) {
+        return build(snapshot, packageUids, verifiedUidPackages, true);
+    }
+
+    static ResidencyIdentityIndex build(
+            RuntimeConfigSnapshot snapshot,
+            Map<String, Integer> packageUids,
+            Map<Integer, Set<String>> verifiedUidPackages,
+            boolean completeUidEnumeration) {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(packageUids, "packageUids");
         Objects.requireNonNull(verifiedUidPackages, "verifiedUidPackages");
@@ -117,6 +129,7 @@ public final class ResidencyIdentityIndex {
 
         return new ResidencyIdentityIndex(
                 snapshot.policyRevision(),
+                completeUidEnumeration,
                 snapshot.policiesByInstance(),
                 Collections.unmodifiableMap(instanceUids),
                 Collections.unmodifiableMap(new LinkedHashMap<>(packageAppIdCopy)),
@@ -208,7 +221,9 @@ public final class ResidencyIdentityIndex {
 
         if (!target.hasUid()) {
             return resolution(
-                    packageName != null && !hasPolicyForPackage(packageName)
+                    packageName != null
+                            && indexedAppId != null
+                            && !hasPolicyForPackage(packageName)
                             ? IdentityResolutionStatus.UNMANAGED
                             : IdentityResolutionStatus.UNKNOWN,
                     target,
@@ -219,6 +234,7 @@ public final class ResidencyIdentityIndex {
                     null);
         }
 
+        Set<String> uidCandidates = packagesForUid(target.uid());
         if (packageName != null) {
             AppResidencyPolicy policy = verifiedPolicy(packageName, target.uid());
             if (policy != null) {
@@ -230,18 +246,42 @@ public final class ResidencyIdentityIndex {
                         policy);
             }
             AppInstanceKey key = AppInstanceKey.fromUid(packageName, target.uid());
+            if (policiesByInstance.containsKey(key)) {
+                return resolution(
+                        IdentityResolutionStatus.UNKNOWN,
+                        target,
+                        null,
+                        Collections.singleton(packageName),
+                        null);
+            }
+            if (!uidCandidates.isEmpty() && !uidCandidates.contains(packageName)) {
+                return resolution(
+                        completeUidEnumeration
+                                ? IdentityResolutionStatus.UID_MISMATCH
+                                : IdentityResolutionStatus.UNKNOWN,
+                        target,
+                        null,
+                        Collections.singleton(packageName),
+                        null);
+            }
             return resolution(
-                    policiesByInstance.containsKey(key)
-                            ? IdentityResolutionStatus.UNKNOWN
-                            : IdentityResolutionStatus.UNMANAGED,
+                    IdentityResolutionStatus.UNMANAGED,
                     target,
                     null,
                     Collections.singleton(packageName),
                     null);
         }
 
+        if (!completeUidEnumeration) {
+            return resolution(
+                    IdentityResolutionStatus.UNKNOWN,
+                    target,
+                    null,
+                    Collections.emptySet(),
+                    null);
+        }
         return resolveUidCandidates(
-                target, packagesForUid(target.uid()), UidPolicyScope.FULL);
+                target, uidCandidates, UidPolicyScope.FULL);
     }
 
     /** Resolves policy for a UID-wide vendor action without trusting one package hint. */
@@ -285,20 +325,34 @@ public final class ResidencyIdentityIndex {
                     target,
                     null,
                     packageName == null
-                            ? packagesForUid(target.uid())
+                            ? uidCandidates
+                            : Collections.singleton(packageName),
+                    null);
+        }
+        if (!completeUidEnumeration) {
+            return resolution(
+                    IdentityResolutionStatus.UNKNOWN,
+                    target,
+                    null,
+                    packageName == null
+                            ? Collections.emptySet()
                             : Collections.singleton(packageName),
                     null);
         }
         if (packageName != null) {
-            if (!hasPolicyForPackage(packageName)) {
-                return resolution(
-                        IdentityResolutionStatus.UNMANAGED,
-                        target,
-                        null,
-                        Collections.singleton(packageName),
-                        null);
+            if (!uidCandidates.isEmpty()) {
+                if (!uidCandidates.contains(packageName)) {
+                    return resolution(
+                            IdentityResolutionStatus.UID_MISMATCH,
+                            target,
+                            null,
+                            Collections.singleton(packageName),
+                            null);
+                }
+                return resolveUidCandidates(target, uidCandidates, policyScope);
             }
-            if (indexedAppId == null) {
+            AppInstanceKey key = AppInstanceKey.fromUid(packageName, target.uid());
+            if (policiesByInstance.containsKey(key)) {
                 return resolution(
                         IdentityResolutionStatus.UNKNOWN,
                         target,
@@ -306,7 +360,60 @@ public final class ResidencyIdentityIndex {
                         Collections.singleton(packageName),
                         null);
             }
-            if (!uidCandidates.isEmpty() && !uidCandidates.contains(packageName)) {
+            return resolution(
+                    IdentityResolutionStatus.UNMANAGED,
+                    target,
+                    null,
+                    Collections.singleton(packageName),
+                    null);
+        }
+        return resolveUidCandidates(
+                target, uidCandidates, policyScope);
+    }
+
+    /**
+     * Validates basic target safety even when per-app residency rules are disabled,
+     * ensuring global fallback protection can never apply to system, missing, or mismatched UIDs.
+     */
+    public ResidencyIdentityResolution validateTargetSafety(
+            ResidencyTarget target, boolean trustIndexedMappings) {
+        Objects.requireNonNull(target, "target");
+        String packageName = target.packageName();
+        if (!target.hasUid()) {
+            return resolution(
+                    IdentityResolutionStatus.UNKNOWN,
+                    target,
+                    null,
+                    packageName == null
+                            ? Collections.emptySet()
+                            : Collections.singleton(packageName),
+                    null);
+        }
+        int targetAppId = appId(target.uid());
+        if (isSystemUid(targetAppId)) {
+            return resolution(
+                    IdentityResolutionStatus.SYSTEM_UID,
+                    target,
+                    null,
+                    packageName == null
+                            ? packagesForUid(target.uid())
+                            : Collections.singleton(packageName),
+                    null);
+        }
+        if (trustIndexedMappings && packageName != null && !isInvalidated()) {
+            Integer indexedAppId = packageAppIds.get(packageName);
+            if (indexedAppId != null && targetAppId != indexedAppId) {
+                return resolution(
+                        IdentityResolutionStatus.UID_MISMATCH,
+                        target,
+                        null,
+                        Collections.singleton(packageName),
+                        null);
+            }
+            Set<String> uidCandidates = packagesForUid(target.uid());
+            if (completeUidEnumeration
+                    && !uidCandidates.isEmpty()
+                    && !uidCandidates.contains(packageName)) {
                 return resolution(
                         IdentityResolutionStatus.UID_MISMATCH,
                         target,
@@ -315,8 +422,7 @@ public final class ResidencyIdentityIndex {
                         null);
             }
         }
-        return resolveUidCandidates(
-                target, uidCandidates, policyScope);
+        return null;
     }
 
     private ResidencyIdentityResolution resolveUidCandidates(
@@ -593,12 +699,11 @@ public final class ResidencyIdentityIndex {
                 || second.refreezePolicy().mode() == RefreezeMode.DISABLED;
         if (firstDisabled || secondDisabled) return firstDisabled == secondDisabled;
 
-        boolean firstScheduled = first.refreezePolicy().mode() == RefreezeMode.AFTER_WAKE;
-        boolean secondScheduled = second.refreezePolicy().mode() == RefreezeMode.AFTER_WAKE;
-        if (firstScheduled != secondScheduled) return false;
-        return !firstScheduled
-                || first.refreezePolicy().delayFor(source)
-                == second.refreezePolicy().delayFor(source);
+        long firstDelay = first.refreezePolicy().mode() == RefreezeMode.AFTER_WAKE
+                ? Math.max(0L, first.refreezePolicy().delayFor(source)) : 0L;
+        long secondDelay = second.refreezePolicy().mode() == RefreezeMode.AFTER_WAKE
+                ? Math.max(0L, second.refreezePolicy().delayFor(source)) : 0L;
+        return firstDelay == secondDelay;
     }
 
     public static boolean isSystemUid(int uid) {
@@ -612,6 +717,7 @@ public final class ResidencyIdentityIndex {
     }
 
     public long policyRevision() { return policyRevision; }
+    public boolean hasCompleteUidEnumeration() { return completeUidEnumeration; }
     public boolean isInvalidated() { return policyRevision == INVALIDATED_POLICY_REVISION; }
     public Map<String, Integer> packageAppIds() { return packageAppIds; }
     public Map<Integer, Set<String>> appIdPackages() { return appIdPackages; }

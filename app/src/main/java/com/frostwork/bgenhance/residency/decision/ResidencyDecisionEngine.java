@@ -108,12 +108,16 @@ public final class ResidencyDecisionEngine {
             action = FreezeDecision.Action.ALLOW_SYSTEM;
             reason = DecisionReason.POLICY_ALLOWS_FREEZE;
         }
+        long rToMDelayMs = action == FreezeDecision.Action.APPLY_CUSTOM_TIMING
+                ? policy.rToMDelayMs() : 0L;
+        long mToFDelayMs = action == FreezeDecision.Action.APPLY_CUSTOM_TIMING
+                ? policy.mToFDelayMs() : 0L;
         return finishFreeze(
                 context,
                 evaluation,
                 action,
-                policy.rToMDelayMs(),
-                policy.mToFDelayMs(),
+                rToMDelayMs,
+                mToFDelayMs,
                 reason);
     }
 
@@ -209,14 +213,6 @@ public final class ResidencyDecisionEngine {
         }
 
         AppResidencyPolicy appPolicy = evaluation.policy();
-        if (appPolicy.freezePolicy().fullExemption()) {
-            return finishWake(
-                    context,
-                    evaluation,
-                    WakeDecision.Action.ALLOW_WAKE,
-                    0L,
-                    DecisionReason.FULL_EXEMPTION);
-        }
         if (context.source().isAlwaysAllowed()) {
             return finishWake(
                     context,
@@ -224,6 +220,14 @@ public final class ResidencyDecisionEngine {
                     WakeDecision.Action.ALLOW_SYSTEM,
                     0L,
                     DecisionReason.SAFE_WAKE_SOURCE);
+        }
+        if (appPolicy.freezePolicy().fullExemption()) {
+            return finishWake(
+                    context,
+                    evaluation,
+                    WakeDecision.Action.ALLOW_WAKE,
+                    0L,
+                    DecisionReason.FULL_EXEMPTION);
         }
 
         WakeMode mode = appPolicy.wakePolicy().modeFor(context.source());
@@ -317,13 +321,23 @@ public final class ResidencyDecisionEngine {
                         RefreezeDecision.Action.ALLOW_SYSTEM,
                         0L,
                         DecisionReason.REFREEZE_FOLLOWS_SYSTEM);
-            case AFTER_WAKE:
+            case AFTER_WAKE: {
+                long delayMs = policy.delayFor(context.wakeSource());
+                if (delayMs <= 0L) {
+                    return finishRefreeze(
+                            context,
+                            evaluation,
+                            RefreezeDecision.Action.ALLOW_SYSTEM,
+                            0L,
+                            DecisionReason.REFREEZE_FOLLOWS_SYSTEM);
+                }
                 return finishRefreeze(
                         context,
                         evaluation,
                         RefreezeDecision.Action.SCHEDULE_REFREEZE,
-                        policy.delayFor(context.wakeSource()),
+                        delayMs,
                         DecisionReason.REFREEZE_SCHEDULED);
+            }
             case DISABLED:
                 return finishRefreeze(
                         context,
@@ -367,6 +381,8 @@ public final class ResidencyDecisionEngine {
                     DecisionReason.MASTER_DISABLED));
         }
         if (!snapshot.residencyEnabled()) {
+            Evaluation safetyStop = validateTargetSafetyWhenResidencyDisabled(context);
+            if (safetyStop != null) return safetyStop;
             return Evaluation.stop(trace(
                     context,
                     notEvaluated,
@@ -462,6 +478,31 @@ public final class ResidencyDecisionEngine {
         return Evaluation.active(policy, identity);
     }
 
+    private Evaluation validateTargetSafetyWhenResidencyDisabled(ResidencyContext context) {
+        ResidencyIdentityResolution safetyFailure = identityIndex.validateTargetSafety(
+                context.target(),
+                snapshot.policyRevision() == identityIndex.policyRevision());
+        if (safetyFailure == null) return null;
+        DecisionReason reason;
+        switch (safetyFailure.status()) {
+            case SYSTEM_UID:
+                reason = DecisionReason.SYSTEM_UID;
+                break;
+            case UID_MISMATCH:
+                reason = DecisionReason.IDENTITY_UID_MISMATCH;
+                break;
+            case UNKNOWN:
+            default:
+                reason = DecisionReason.IDENTITY_UNKNOWN;
+                break;
+        }
+        return Evaluation.stop(trace(
+                context,
+                safetyFailure,
+                DecisionDisposition.FAIL_OPEN,
+                reason));
+    }
+
     private KillDecision finishKill(
             KillContext context,
             Evaluation evaluation,
@@ -534,8 +575,12 @@ public final class ResidencyDecisionEngine {
             long cooldownMs,
             DecisionReason reason) {
         WakeDecision.Action baseline = WakeDecision.Action.ALLOW_SYSTEM;
-        DecisionDisposition disposition = disposition(policyAction != baseline);
-        WakeDecision.Action effective = effectiveAction(baseline, policyAction, disposition);
+        boolean changesBehavior = policyAction == WakeDecision.Action.BLOCK_WAKE
+                || policyAction == WakeDecision.Action.THROTTLE_WAKE;
+        DecisionDisposition disposition = disposition(changesBehavior);
+        WakeDecision.Action effective = changesBehavior
+                ? effectiveAction(baseline, policyAction, disposition)
+                : policyAction;
         return new WakeDecision(
                 effective,
                 policyAction,
@@ -636,6 +681,7 @@ public final class ResidencyDecisionEngine {
 
     public RuntimeConfigSnapshot snapshot() { return snapshot; }
     public ResidencyIdentityIndex identityIndex() { return identityIndex; }
+    public long identityGeneration() { return identityGeneration; }
 
     private static final class Evaluation {
         private final AppResidencyPolicy policy;

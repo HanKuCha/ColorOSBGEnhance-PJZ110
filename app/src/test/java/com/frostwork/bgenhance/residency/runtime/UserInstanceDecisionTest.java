@@ -148,7 +148,7 @@ public final class UserInstanceDecisionTest {
         PackageUidSource source = new PackageUidSource() {
             @Override
             public boolean hasCompleteUidEnumeration() {
-                return false;
+                return true;
             }
 
             @Override
@@ -167,6 +167,9 @@ public final class UserInstanceDecisionTest {
 
             @Override
             public Set<String> findPackagesForUid(int uid) {
+                if (uid == PRIMARY_UID || uid == CLONE_UID) {
+                    return Collections.singleton(PACKAGE);
+                }
                 return Collections.emptySet();
             }
         };

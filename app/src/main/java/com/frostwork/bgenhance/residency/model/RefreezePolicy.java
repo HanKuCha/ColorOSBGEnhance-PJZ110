@@ -47,17 +47,19 @@ public final class RefreezePolicy {
 
     public long delayFor(WakeSource source) {
         Objects.requireNonNull(source, "source");
+        long specific;
         switch (source) {
-            case PACKET: return packetDelayMs;
-            case ALARM: return alarmDelayMs;
+            case PACKET: specific = packetDelayMs; break;
+            case ALARM: specific = alarmDelayMs; break;
             case ASYNC_BINDER:
             case SYNC_BINDER:
-            case TRANSACTION_BINDER: return binderDelayMs;
-            case SERVICE: return serviceDelayMs;
-            case BROADCAST: return broadcastDelayMs;
-            case JOB_SYNC: return jobDelayMs;
+            case TRANSACTION_BINDER: specific = binderDelayMs; break;
+            case SERVICE: specific = serviceDelayMs; break;
+            case BROADCAST: specific = broadcastDelayMs; break;
+            case JOB_SYNC: specific = jobDelayMs; break;
             default: return defaultDelayMs;
         }
+        return specific > 0L ? specific : defaultDelayMs;
     }
 
     @Override

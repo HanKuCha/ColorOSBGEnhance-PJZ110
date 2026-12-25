@@ -70,7 +70,7 @@ public final class ResidencyIdentityIndexBuilder {
             }
         }
         return ResidencyIdentityIndex.build(
-                snapshot, packageAppIdSeeds, verifiedUidPackages);
+                snapshot, packageAppIdSeeds, verifiedUidPackages, completeUidEnumeration);
     }
 
     private static void putPackageUid(
