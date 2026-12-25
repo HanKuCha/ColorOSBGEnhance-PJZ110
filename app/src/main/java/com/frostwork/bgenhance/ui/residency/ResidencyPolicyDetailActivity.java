@@ -26,13 +26,12 @@ import com.frostwork.bgenhance.ui.HookStatusViewModel;
 import com.frostwork.bgenhance.ui.UiUtils;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButtonToggleGroup;
-import com.google.android.material.chip.Chip;
-import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Set;
 
@@ -49,11 +48,12 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
     private ResidencyPolicyDraft draft;
     private HookStatusViewModel hookStatusViewModel;
     private HookStatusViewModel.State hookStatus;
-    private ChipGroup presetChips;
-    private int[] presetChipIds = new int[0];
+    private View presetCard;
+    private CenteredDropdownTextView presetSelector;
+    private String[] fixedPresetLabels = new String[0];
     private AlertDialog activeDialog;
     private boolean binding;
-    private boolean updatingPresetChip;
+    private boolean updatingPreset;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -77,11 +77,18 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
         View scrollView = findViewById(R.id.residency_detail_scroll);
         View bottomBar = findViewById(R.id.residency_detail_bottom_bar);
         UiUtils.applyEdgeToEdge(this, toolbar, scrollView, bottomBar);
-        presetChips = findViewById(R.id.residency_detail_preset_chips);
+        presetCard = findViewById(R.id.residency_detail_preset_card);
+        presetSelector = findViewById(R.id.residency_detail_preset_selector);
+        ResidencyFilterRows.stackForLargeText(
+                findViewById(android.R.id.content),
+                getResources().getConfiguration().fontScale,
+                R.id.residency_detail_preset_row,
+                R.id.residency_detail_preset_label,
+                R.id.residency_detail_preset_selector);
 
         bindInteractions();
         showSection(toolbar);
-        setupPresetChips();
+        setupPresetSelector();
         bindDraft();
         hookStatusViewModel = HookStatusViewModel.create(this);
         hookStatusViewModel.setListener(state -> {
@@ -121,14 +128,14 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                     if (!binding) {
                         if (checked) fillDefaultFreezeDelaysIfBlank();
                         updateFreezeControlState();
-                        syncPresetChipSelection();
+                        syncPresetSelection();
                     }
                 });
         ((MaterialSwitch) findViewById(R.id.residency_freeze_full_exemption))
                 .setOnCheckedChangeListener((button, checked) -> {
                     if (!binding) {
                         updateFreezeControlState();
-                        syncPresetChipSelection();
+                        syncPresetSelection();
                     }
                 });
 
@@ -173,7 +180,7 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                     (button, checked) -> {
                         if (!binding) {
                             applyHookAvailability();
-                            syncPresetChipSelection();
+                            syncPresetSelection();
                         }
                     });
         }
@@ -188,7 +195,7 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                         }
                         updateWakeCooldownVisibility();
                         applyHookAvailability();
-                        syncPresetChipSelection();
+                        syncPresetSelection();
                     }
                 });
         ((MaterialButtonToggleGroup) findViewById(R.id.residency_alarm_group))
@@ -201,7 +208,7 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                         }
                         updateWakeCooldownVisibility();
                         applyHookAvailability();
-                        syncPresetChipSelection();
+                        syncPresetSelection();
                     }
                 });
         ((RadioGroup) findViewById(R.id.residency_refreeze_group))
@@ -214,7 +221,7 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                                     ? View.VISIBLE : View.GONE);
                     if (!binding) {
                         applyHookAvailability();
-                        syncPresetChipSelection();
+                        syncPresetSelection();
                     }
                 });
 
@@ -253,7 +260,7 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                     CharSequence s, int start, int before, int count) {
                 if (binding) return;
                 if (layout.getError() != null) layout.setError(null);
-                syncPresetChipSelection();
+                syncPresetSelection();
             }
 
             @Override public void afterTextChanged(Editable s) {}
@@ -291,29 +298,21 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
         toolbar.setTitle(title);
     }
 
-    private void setupPresetChips() {
-        String[] labels = presetLabels();
-        presetChips.removeAllViews();
-        presetChipIds = new int[labels.length];
-        for (int index = 0; index < labels.length; index++) {
-            Chip chip = new Chip(this);
-            int id = View.generateViewId();
-            presetChipIds[index] = id;
-            chip.setId(id);
-            chip.setText(labels[index]);
-            chip.setCheckable(true);
-            chip.setCheckedIconVisible(false);
-            chip.setEnsureMinTouchTargetSize(true);
-            final int presetIndex = index;
-            final boolean isCustomChip = index == labels.length - 1;
-            chip.setOnClickListener(view -> {
-                if (updatingPresetChip) return;
-                if (!isCustomChip) {
-                    applyPresetIndex(presetIndex);
-                }
-            });
-            presetChips.addView(chip);
+    private void setupPresetSelector() {
+        if (section == ResidencyPolicyEditorContract.Section.REFREEZE) {
+            presetCard.setVisibility(View.GONE);
+            fixedPresetLabels = new String[0];
+            return;
         }
+        presetCard.setVisibility(View.VISIBLE);
+        String[] allLabels = presetLabels();
+        int presetCount = Math.max(0, allLabels.length - 1); // Omit trailing "自定义" status label.
+        fixedPresetLabels = Arrays.copyOf(allLabels, presetCount);
+        ResidencyDropdowns.setItems(presetSelector, fixedPresetLabels);
+        presetSelector.setOnItemClickListener((parent, view, position, id) -> {
+            if (updatingPreset || position < 0 || position >= fixedPresetLabels.length) return;
+            applyPresetIndex(position);
+        });
     }
 
     private String[] presetLabels() {
@@ -363,18 +362,18 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
         updateFreezeControlState();
         updateWakeCooldownVisibility();
         applyHookAvailability();
-        syncPresetChipSelection();
+        syncPresetSelection();
     }
 
-    private void syncPresetChipSelection() {
-        if (presetChipIds.length == 0) return;
+    private void syncPresetSelection() {
+        if (fixedPresetLabels.length == 0 || presetSelector == null) return;
         int matchedIndex = matchCurrentSectionPreset();
-        if (matchedIndex < 0 || matchedIndex >= presetChipIds.length) {
-            matchedIndex = presetChipIds.length - 1;
-        }
-        updatingPresetChip = true;
-        presetChips.check(presetChipIds[matchedIndex]);
-        updatingPresetChip = false;
+        String label = matchedIndex >= 0 && matchedIndex < fixedPresetLabels.length
+                ? fixedPresetLabels[matchedIndex]
+                : getString(R.string.residency_preset_custom);
+        updatingPreset = true;
+        presetSelector.setText(label, false);
+        updatingPreset = false;
     }
 
     private int matchCurrentSectionPreset() {
@@ -395,10 +394,10 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                     return ResidencySectionPresets.matchRefreezePolicy(
                             collectRefreezeSilently()).ordinal();
                 default:
-                    return presetChipIds.length - 1;
+                    return -1;
             }
         } catch (InvalidFormException ignored) {
-            return presetChipIds.length - 1;
+            return -1;
         }
     }
 
@@ -480,7 +479,7 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
         binding = false;
         updateFreezeControlState();
         updateWakeCooldownVisibility();
-        syncPresetChipSelection();
+        syncPresetSelection();
     }
 
     private void bindKill(KillPolicy policy) {

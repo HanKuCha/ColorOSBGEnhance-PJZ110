@@ -287,6 +287,10 @@ public final class ResidencyUiLayoutTest {
         assertDropdownValue(
                 portrait, R.layout.activity_residency_policy, R.id.residency_mode_selector);
         assertDropdownValue(
+                portrait,
+                R.layout.activity_residency_policy_detail,
+                R.id.residency_detail_preset_selector);
+        assertDropdownValue(
                 portrait, R.layout.item_residency_apps_header, R.id.residency_mode_filter);
         assertDropdownValue(
                 portrait, R.layout.item_residency_apps_header, R.id.residency_status_filter);
@@ -308,6 +312,10 @@ public final class ResidencyUiLayoutTest {
     @Test
     public void everyDropdownLabelUsesTheSettingTitleHierarchy() {
         ContextThemeWrapper portrait = portraitContext(1f);
+        assertDropdownLabel(
+                portrait,
+                R.layout.activity_residency_policy_detail,
+                R.id.residency_detail_preset_label);
         assertDropdownLabel(
                 portrait, R.layout.item_residency_apps_header, R.id.residency_mode_filter_label);
         assertDropdownLabel(

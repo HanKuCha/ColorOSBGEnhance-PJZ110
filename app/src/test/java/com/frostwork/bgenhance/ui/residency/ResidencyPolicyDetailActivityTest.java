@@ -14,8 +14,6 @@ import com.frostwork.bgenhance.residency.model.FreezePolicy;
 import com.frostwork.bgenhance.residency.model.ResidencyMode;
 import com.frostwork.bgenhance.residency.model.ResidencyPresets;
 import com.google.android.material.button.MaterialButtonToggleGroup;
-import com.google.android.material.chip.Chip;
-import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
@@ -173,25 +171,39 @@ public final class ResidencyPolicyDetailActivityTest {
     }
 
     @Test
-    public void presetChipsApplySectionPresetAndSwitchToCustomWhenEditedManually() {
+    public void presetDropdownAppliesSectionPresetAndShowsCustomWhenEditedManually() {
         ActivityController<ResidencyPolicyDetailActivity> controller =
                 controller(ResidencyPolicyEditorContract.Section.KILL);
         ResidencyPolicyDetailActivity activity = controller.get();
-        ChipGroup chips = activity.findViewById(R.id.residency_detail_preset_chips);
-        assertEquals(3, chips.getChildCount());
+        CenteredDropdownTextView selector =
+                activity.findViewById(R.id.residency_detail_preset_selector);
+        assertEquals(2, selector.getAdapter().getCount());
 
-        // Tap "全面保护" preset chip (index 1).
-        Chip fullProtectionChip = (Chip) chips.getChildAt(1);
-        fullProtectionChip.performClick();
+        // Select "跟随系统" (index 0) -> all kill switches off.
+        selector.getOnItemClickListener().onItemClick(null, null, 0, 0);
+        assertFalse(((MaterialSwitch) activity.findViewById(R.id.residency_kill_power)).isChecked());
+        assertEquals(activity.getString(R.string.residency_preset_follow_system),
+                selector.getText().toString());
+
+        // Select "全面保护" (index 1) from dropdown -> all kill switches on.
+        selector.getOnItemClickListener().onItemClick(null, null, 1, 1);
         assertTrue(((MaterialSwitch) activity.findViewById(R.id.residency_kill_power)).isChecked());
         assertTrue(((MaterialSwitch) activity.findViewById(R.id.residency_kill_process)).isChecked());
-        assertEquals(fullProtectionChip.getId(), chips.getCheckedChipId());
+        assertEquals(activity.getString(R.string.residency_preset_full_protection),
+                selector.getText().toString());
 
-        // Manually uncheck one switch -> chip syncs to "自定义" (index 2).
+        // Manually uncheck one switch -> dropdown text switches to "自定义".
         ((MaterialSwitch) activity.findViewById(R.id.residency_kill_process)).setChecked(false);
-        Chip customChip = (Chip) chips.getChildAt(2);
-        assertEquals(customChip.getId(), chips.getCheckedChipId());
+        assertEquals(activity.getString(R.string.residency_preset_custom),
+                selector.getText().toString());
         controller.destroy();
+
+        // Refreeze hides redundant preset card because its 3 radio options already map 1:1.
+        ActivityController<ResidencyPolicyDetailActivity> refreezeController =
+                controller(ResidencyPolicyEditorContract.Section.REFREEZE);
+        assertEquals(View.GONE, refreezeController.get()
+                .findViewById(R.id.residency_detail_preset_card).getVisibility());
+        refreezeController.destroy();
     }
 
     @Test
