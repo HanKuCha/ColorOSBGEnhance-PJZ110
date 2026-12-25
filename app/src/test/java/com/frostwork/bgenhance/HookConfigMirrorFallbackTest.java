@@ -206,8 +206,9 @@ public final class HookConfigMirrorFallbackTest {
         stalePrefs.putDocument(document(10L, 4L, true));
 
         AtomicInteger listCalls = new AtomicInteger();
+        AtomicInteger openCalls = new AtomicInteger();
         XposedModule module = fakeModule(
-                stalePrefs, remoteDir, listCalls, new AtomicInteger(), false);
+                stalePrefs, remoteDir, listCalls, openCalls, false);
         HookConfig.setMirrorPollIntervalForTests(50L);
         HookConfig.initialize(module, "android", "system_server");
         waitUntil(() -> HookConfig.isReady() && HookConfig.revision() == 10, 2_000L);
@@ -223,9 +224,26 @@ public final class HookConfigMirrorFallbackTest {
                 new RemoteConfigMirrorTest.DirectoryBackend(remoteDir),
                 rev12,
                 CODEC.encode(rev12));
-        waitUntil(() -> HookConfig.revision() == 12
-                && HookConfig.currentMirrorPollDelayForTests() < backedOff, 4_000L);
-        assertTrue(HookConfig.currentMirrorPollDelayForTests() < backedOff);
+        long deadline = System.nanoTime() + 4_000L * 1_000_000L;
+        boolean sawReset = false;
+        while (System.nanoTime() < deadline) {
+            if (HookConfig.revision() == 12
+                    && HookConfig.currentMirrorPollDelayForTests() < backedOff) {
+                sawReset = true;
+                break;
+            }
+            Thread.sleep(10L);
+        }
+        assertTrue(
+                "expected rev=12 and delay<" + backedOff
+                        + ", got rev=" + HookConfig.revision()
+                        + ", delay=" + HookConfig.currentMirrorPollDelayForTests()
+                        + ", listCalls=" + listCalls.get()
+                        + ", openCalls=" + openCalls.get()
+                        + ", scheduled=" + HookConfig.isMirrorPollingScheduledForTests()
+                        + ", unsupported=" + HookConfig.isMirrorUnsupportedForTests()
+                        + ", pushObserved=" + HookConfig.isRemotePrefPushObservedForTests(),
+                sawReset);
     }
 
     private static RuntimeConfigDocument document(
