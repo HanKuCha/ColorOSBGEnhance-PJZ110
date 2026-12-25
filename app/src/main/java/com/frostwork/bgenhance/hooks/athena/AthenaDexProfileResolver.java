@@ -257,7 +257,7 @@ final class AthenaDexProfileResolver {
         for (DexClass cls : allClasses) {
             for (DexMethod method : cls.directMethods()) {
                 MethodRef ref = method.ref();
-                if (method.javaModifiers() != Modifier.PRIVATE
+                if (!hasInstanceVisibility(method, Modifier.PRIVATE)
                         || !"V".equals(ref.returnDescriptor())
                         || !ref.hasParameterDescriptors(
                                 STRING_DESC, "I", PROC_DETAIL_DESC, CLEAR_RECORD_DESC)) {
@@ -279,7 +279,7 @@ final class AthenaDexProfileResolver {
         UniqueMatch<DexMethod> match = new UniqueMatch<>();
         for (DexMethod method : periodicOwner.directMethods()) {
             MethodRef ref = method.ref();
-            if (method.javaModifiers() != Modifier.PRIVATE
+            if (!hasInstanceVisibility(method, Modifier.PRIVATE)
                     || !"V".equals(ref.returnDescriptor())
                     || !ref.hasParameterDescriptors(
                             LIST_DESC, CLEAR_RECORD_DESC, KEEP_RECORD_DESC, "I")) {
@@ -308,7 +308,7 @@ final class AthenaDexProfileResolver {
             }
             for (DexMethod method : cls.directMethods()) {
                 MethodRef ref = method.ref();
-                if (method.javaModifiers() != Modifier.PRIVATE
+                if (!hasInstanceVisibility(method, Modifier.PRIVATE)
                         || !"V".equals(ref.returnDescriptor())
                         || !ref.hasParameterDescriptors(
                                 PROC_DETAIL_DESC,
@@ -334,7 +334,7 @@ final class AthenaDexProfileResolver {
         for (DexClass cls : allClasses) {
             for (DexMethod method : cls.directMethods()) {
                 MethodRef ref = method.ref();
-                if (method.javaModifiers() != Modifier.PRIVATE
+                if (!hasInstanceVisibility(method, Modifier.PRIVATE)
                         || !LIST_DESC.equals(ref.returnDescriptor())
                         || ref.parameterCount() != 4
                         || !LIST_DESC.equals(ref.parameterDescriptor(0))
@@ -361,7 +361,7 @@ final class AthenaDexProfileResolver {
         UniqueMatch<DexMethod> match = new UniqueMatch<>();
         for (DexMethod method : memoryOwner.directMethods()) {
             MethodRef ref = method.ref();
-            if (method.javaModifiers() != Modifier.PRIVATE
+            if (!hasInstanceVisibility(method, Modifier.PRIVATE)
                     || !"V".equals(ref.returnDescriptor())
                     || ref.parameterCount() != 2
                     || !stateTypeDesc.equals(ref.parameterDescriptor(1))) {
@@ -386,7 +386,7 @@ final class AthenaDexProfileResolver {
         UniqueMatch<DexMethod> match = new UniqueMatch<>();
         for (DexMethod method : memoryOwner.directMethods()) {
             MethodRef ref = method.ref();
-            if (method.javaModifiers() != Modifier.PRIVATE
+            if (!hasInstanceVisibility(method, Modifier.PRIVATE)
                     || !"V".equals(ref.returnDescriptor())
                     || ref.parameterCount() != 3
                     || !stateTypeDesc.equals(ref.parameterDescriptor(1))) {
@@ -408,7 +408,7 @@ final class AthenaDexProfileResolver {
     private static boolean hasProcDetailGetter(DexClass cls) {
         for (DexMethod method : cls.virtualMethods()) {
             MethodRef ref = method.ref();
-            if (method.javaModifiers() == Modifier.PUBLIC
+            if (hasInstanceVisibility(method, Modifier.PUBLIC)
                     && ref.parameterCount() == 0
                     && PROC_DETAIL_DESC.equals(ref.returnDescriptor())) {
                 return true;
@@ -422,7 +422,9 @@ final class AthenaDexProfileResolver {
         boolean hasIdentityToString = false;
         for (DexMethod method : cls.virtualMethods()) {
             MethodRef ref = method.ref();
-            if (method.javaModifiers() != Modifier.PUBLIC || ref.parameterCount() != 0) continue;
+            if (!hasInstanceVisibility(method, Modifier.PUBLIC) || ref.parameterCount() != 0) {
+                continue;
+            }
             if (MAP_DESC.equals(ref.returnDescriptor())) {
                 hasMapGetter = true;
             } else if ("toString".equals(ref.name()) && STRING_DESC.equals(ref.returnDescriptor())) {
@@ -447,6 +449,7 @@ final class AthenaDexProfileResolver {
         for (Capability cap : Capability.values()) callerCounts.put(cap, 0);
 
         Map<MethodDescriptor, MethodDescriptor> uniqueCallers = new LinkedHashMap<>();
+        Set<MethodRef> syntheticBridges = new LinkedHashSet<>();
         for (DexImage image : images) {
             Map<MethodRef, List<DexMethod>> hits =
                     image.findDirectCallers(refToCapability.keySet());
@@ -462,8 +465,37 @@ final class AthenaDexProfileResolver {
                     callerCounts.put(cap, callerCounts.get(cap) + 1);
                     MethodDescriptor descriptor = toMethodDescriptor(caller);
                     uniqueCallers.putIfAbsent(descriptor, descriptor);
+                    if (isSyntheticOrBridge(caller)) {
+                        syntheticBridges.add(caller.ref());
+                    }
                 }
             }
+        }
+
+        // Also deoptimize direct callers of synthetic/bridge wrappers (up to 2 hops).
+        Set<MethodRef> seenBridges = new LinkedHashSet<>(syntheticBridges);
+        Set<MethodRef> frontier = syntheticBridges;
+        for (int depth = 0; depth < 2 && !frontier.isEmpty(); depth++) {
+            Set<MethodRef> nextFrontier = new LinkedHashSet<>();
+            for (DexImage image : images) {
+                Map<MethodRef, List<DexMethod>> hits = image.findDirectCallers(frontier);
+                for (List<DexMethod> bridgeCallers : hits.values()) {
+                    for (DexMethod caller : bridgeCallers) {
+                        String name = caller.ref().name();
+                        if ("<init>".equals(name) || "<clinit>".equals(name)) {
+                            return CallerResolution.failed(
+                                    Failure.UNSUPPORTED_CONSTRUCTOR_CALLER,
+                                    caller.ref().toString());
+                        }
+                        MethodDescriptor descriptor = toMethodDescriptor(caller);
+                        uniqueCallers.putIfAbsent(descriptor, descriptor);
+                        if (isSyntheticOrBridge(caller) && seenBridges.add(caller.ref())) {
+                            nextFrontier.add(caller.ref());
+                        }
+                    }
+                }
+            }
+            frontier = nextFrontier;
         }
 
         for (Capability cap : Capability.values()) {
@@ -500,7 +532,9 @@ final class AthenaDexProfileResolver {
         String ownerDesc = candidateClass.descriptor();
         for (DexMethod method : candidateClass.virtualMethods()) {
             MethodRef ref = method.ref();
-            if (method.javaModifiers() != Modifier.PUBLIC || ref.parameterCount() != 0) continue;
+            if (!hasInstanceVisibility(method, Modifier.PUBLIC) || ref.parameterCount() != 0) {
+                continue;
+            }
             CodeSummary code = method.scanCode();
             if (!code.instanceWrites().isEmpty()
                     || !code.staticReads().isEmpty()
@@ -579,7 +613,9 @@ final class AthenaDexProfileResolver {
         DexMethod hashCodeMethod = null;
         for (DexMethod method : groupClass.virtualMethods()) {
             MethodRef ref = method.ref();
-            if (method.javaModifiers() != Modifier.PUBLIC || ref.parameterCount() != 0) continue;
+            if (!hasInstanceVisibility(method, Modifier.PUBLIC) || ref.parameterCount() != 0) {
+                continue;
+            }
             if ("toString".equals(ref.name()) && STRING_DESC.equals(ref.returnDescriptor())) {
                 toStringMethod = method;
             } else if ("hashCode".equals(ref.name()) && "I".equals(ref.returnDescriptor())) {
@@ -619,7 +655,9 @@ final class AthenaDexProfileResolver {
         UniqueMatch<String> candidatesGetter = new UniqueMatch<>();
         for (DexMethod method : groupClass.virtualMethods()) {
             MethodRef ref = method.ref();
-            if (method.javaModifiers() != Modifier.PUBLIC || ref.parameterCount() != 0) continue;
+            if (!hasInstanceVisibility(method, Modifier.PUBLIC) || ref.parameterCount() != 0) {
+                continue;
+            }
             if ("toString".equals(ref.name()) || "hashCode".equals(ref.name())) continue;
             CodeSummary code = method.scanCode();
             if (!code.instanceWrites().isEmpty()
@@ -698,7 +736,7 @@ final class AthenaDexProfileResolver {
         String baseDesc = clearBaseClass.descriptor();
         for (DexMethod method : clearBaseClass.virtualMethods()) {
             MethodRef ref = method.ref();
-            if (method.javaModifiers() != Modifier.PUBLIC
+            if (!hasInstanceVisibility(method, Modifier.PUBLIC)
                     || ref.parameterCount() != 0
                     || !"I".equals(ref.returnDescriptor())) {
                 continue;
@@ -735,7 +773,8 @@ final class AthenaDexProfileResolver {
         UniqueMatch<DexMethod> entryMatch = new UniqueMatch<>();
         for (DexMethod method : clearBaseClass.virtualMethods()) {
             MethodRef ref = method.ref();
-            if (method.javaModifiers() != Modifier.PUBLIC || !"V".equals(ref.returnDescriptor())) {
+            if (!hasInstanceVisibility(method, Modifier.PUBLIC)
+                    || !"V".equals(ref.returnDescriptor())) {
                 continue;
             }
             if (ref.hasParameterDescriptors(
@@ -760,7 +799,7 @@ final class AthenaDexProfileResolver {
                 && executorCode.containsString("uid")
                 && executorCode.containsString("pkg")
                 && executorCode.containsString("proc");
-        if (!linked && !hasKillSemantics) {
+        if (!linked || !hasKillSemantics) {
             return out;
         }
         out.put(SharedMemoryCapability.MEMORY_SHARED_EXECUTOR,
@@ -768,6 +807,16 @@ final class AthenaDexProfileResolver {
         out.put(SharedMemoryCapability.MEMORY_SHARED_ENTRY,
                 toMethodDescriptor(entryMatch.value));
         return out;
+    }
+
+    private static boolean hasInstanceVisibility(DexMethod method, int requiredVisibility) {
+        if (isSyntheticOrBridge(method)) return false;
+        int mods = method.javaModifiers() & ~(Modifier.FINAL | Modifier.SYNCHRONIZED);
+        return mods == requiredVisibility;
+    }
+
+    private static boolean isSyntheticOrBridge(DexMethod method) {
+        return (method.accessFlags() & (0x1000 | 0x0040)) != 0;
     }
 
     private static boolean isCustomObjectDescriptor(String descriptor) {

@@ -207,5 +207,59 @@ public final class AthenaDexReaderTest {
         AthenaDexContainerLoader.LoadResult badSource = AthenaDexContainerLoader.loadFromApks(
                 Collections.emptyList(), List.of("arm64-v8a"));
         assertEquals(AthenaDexContainerLoader.Status.NO_SOURCE_APK, badSource.status());
+
+        // Truncated v041 header (0x70 bytes instead of 0x78) must fail cleanly without OOB.
+        byte[] truncatedV41 = new byte[0x70];
+        System.arraycopy("dex\n041\0".getBytes(StandardCharsets.ISO_8859_1), 0, truncatedV41, 0, 8);
+        truncatedV41[32] = 0x78; // file_size = 0x78
+        truncatedV41[36] = 0x78; // header_size = 0x78
+        truncatedV41[40] = 0x78;
+        truncatedV41[41] = 0x56;
+        truncatedV41[42] = 0x34;
+        truncatedV41[43] = 0x12;
+        AthenaDexReader.DexFormatException v41Err = assertThrows(
+                AthenaDexReader.DexFormatException.class,
+                () -> AthenaDexReader.parse(truncatedV41));
+        assertEquals(AthenaDexReader.Reason.MALFORMED_HEADER, v41Err.reason());
+
+        // Quickened VDEX v021 (quickening_info_size > 0) must be rejected cleanly.
+        SyntheticDexBuilder sample = new SyntheticDexBuilder();
+        sample.addClass("La/Q;", "Ljava/lang/Object;", Modifier.PUBLIC)
+                .method("m", Modifier.PUBLIC, "V")
+                .returnVoid();
+        byte[] v021 = SyntheticDexBuilder.wrapInVdex021(false, sample.buildDex35());
+        // quickening_info_size is at header offset 20 + 4 * numDexFiles + 8 = 32
+        byte[] quickened = new byte[v021.length + 4];
+        System.arraycopy(v021, 0, quickened, 0, v021.length);
+        quickened[32] = 4; // quickening_info_size = 4
+        File qDir = tempFolder.newFolder("stripped-v021-quickened");
+        File qApk = SyntheticDexBuilder.writeApk(
+                new File(qDir, "Athena.apk"),
+                Map.of("AndroidManifest.xml", new byte[]{1, 2}));
+        File qVdex = new File(new File(qDir, "oat/arm64"), "Athena.vdex");
+        qVdex.getParentFile().mkdirs();
+        Files.write(qVdex.toPath(), quickened);
+        AthenaDexContainerLoader.LoadResult quickenedResult =
+                AthenaDexContainerLoader.loadFromApks(
+                        Collections.singletonList(qApk), List.of("arm64-v8a"));
+        assertFalse(quickenedResult.isLoaded());
+        assertEquals(
+                AthenaDexContainerLoader.Status.UNSUPPORTED_VDEX_VERSION,
+                quickenedResult.status());
+
+        // All-or-nothing split loading: corrupt second APK fails the entire load.
+        File goodSplit = SyntheticDexBuilder.writeApk(
+                new File(tempFolder.newFolder("split-good"), "base.apk"),
+                Map.of("classes.dex", sample.buildDex35()));
+        File badSplit = SyntheticDexBuilder.writeApk(
+                new File(tempFolder.newFolder("split-bad"), "split.apk"),
+                Map.of("classes.dex", new byte[]{1, 2, 3, 4}));
+        AthenaDexContainerLoader.LoadResult splitResult =
+                AthenaDexContainerLoader.loadFromApks(
+                        List.of(goodSplit, badSplit), List.of("arm64-v8a"));
+        assertFalse(splitResult.isLoaded());
+        assertEquals(
+                AthenaDexContainerLoader.Status.MALFORMED_CONTAINER,
+                splitResult.status());
     }
 }

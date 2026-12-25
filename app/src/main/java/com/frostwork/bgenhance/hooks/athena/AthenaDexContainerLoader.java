@@ -23,6 +23,7 @@ import java.util.zip.ZipFile;
  */
 final class AthenaDexContainerLoader {
     private static final int MAX_ENTRY_BYTES = 64 * 1024 * 1024;
+    private static final long MAX_TOTAL_BYTES = 128L * 1024L * 1024L;
     private static final int MAX_DEX_IMAGES = 64;
     private static final int VDEX_SECTION_DEX_FILE = 1;
     private static final int MAX_VDEX_SECTIONS = 16;
@@ -34,31 +35,36 @@ final class AthenaDexContainerLoader {
         if (apkFiles == null || apkFiles.isEmpty()) {
             return LoadResult.failed(Status.NO_SOURCE_APK, "no APK source files supplied");
         }
+        try {
+            return loadFromApksChecked(apkFiles, preferredAbis);
+        } catch (OutOfMemoryError error) {
+            return LoadResult.failed(Status.IO_ERROR, "OOM");
+        } catch (RuntimeException error) {
+            return LoadResult.failed(
+                    Status.MALFORMED_CONTAINER, error.getClass().getSimpleName());
+        }
+    }
 
+    private static LoadResult loadFromApksChecked(
+            List<File> apkFiles, List<String> preferredAbis) {
         List<AthenaDexReader.DexImage> images = new ArrayList<>();
         List<FileStamp> sourceStamps = new ArrayList<>();
-        boolean sawCompactDex = false;
-        boolean sawUnsupportedVdex = false;
-        boolean sawMalformed = false;
-        boolean sawIoError = false;
-        String detail = "";
+        long[] remainingTotalBytes = new long[]{MAX_TOTAL_BYTES};
 
         for (File apk : apkFiles) {
             if (apk == null || !apk.isFile()) continue;
             sourceStamps.add(FileStamp.of(apk));
             int beforeApk = images.size();
             try {
-                readDexEntriesFromZip(apk, images);
+                readDexEntriesFromZip(apk, images, remainingTotalBytes);
             } catch (AthenaDexReader.DexFormatException error) {
-                if (error.reason() == AthenaDexReader.Reason.UNSUPPORTED_CDEX) {
-                    sawCompactDex = true;
-                } else {
-                    sawMalformed = true;
-                }
-                detail = error.getMessage();
+                return LoadResult.failed(
+                        error.reason() == AthenaDexReader.Reason.UNSUPPORTED_CDEX
+                                ? Status.UNSUPPORTED_CDEX
+                                : Status.MALFORMED_CONTAINER,
+                        error.getMessage());
             } catch (IOException error) {
-                sawIoError = true;
-                detail = error.getClass().getSimpleName();
+                return LoadResult.failed(Status.IO_ERROR, error.getClass().getSimpleName());
             }
 
             if (images.size() > beforeApk) continue;
@@ -68,45 +74,24 @@ final class AthenaDexContainerLoader {
             if (vdex == null) continue;
             sourceStamps.add(FileStamp.of(vdex));
             try {
-                byte[] vdexBytes = readBoundedFile(vdex);
+                byte[] vdexBytes = readBoundedFile(vdex, remainingTotalBytes);
                 List<AthenaDexReader.DexImage> vdexImages = parseVdex(vdexBytes);
                 appendBounded(images, vdexImages);
             } catch (VdexFormatException error) {
-                if (error.status == Status.UNSUPPORTED_CDEX) {
-                    sawCompactDex = true;
-                } else if (error.status == Status.UNSUPPORTED_VDEX_VERSION) {
-                    sawUnsupportedVdex = true;
-                } else {
-                    sawMalformed = true;
-                }
-                detail = error.getMessage();
+                return LoadResult.failed(error.status, error.getMessage());
             } catch (AthenaDexReader.DexFormatException error) {
-                if (error.reason() == AthenaDexReader.Reason.UNSUPPORTED_CDEX) {
-                    sawCompactDex = true;
-                } else {
-                    sawMalformed = true;
-                }
-                detail = error.getMessage();
+                return LoadResult.failed(
+                        error.reason() == AthenaDexReader.Reason.UNSUPPORTED_CDEX
+                                ? Status.UNSUPPORTED_CDEX
+                                : Status.MALFORMED_CONTAINER,
+                        error.getMessage());
             } catch (IOException error) {
-                sawIoError = true;
-                detail = error.getClass().getSimpleName();
+                return LoadResult.failed(Status.IO_ERROR, error.getClass().getSimpleName());
             }
         }
 
         if (!images.isEmpty()) {
             return LoadResult.loaded(images, sourceStamps);
-        }
-        if (sawCompactDex) {
-            return LoadResult.failed(Status.UNSUPPORTED_CDEX, detail);
-        }
-        if (sawUnsupportedVdex) {
-            return LoadResult.failed(Status.UNSUPPORTED_VDEX_VERSION, detail);
-        }
-        if (sawMalformed) {
-            return LoadResult.failed(Status.MALFORMED_CONTAINER, detail);
-        }
-        if (sawIoError) {
-            return LoadResult.failed(Status.IO_ERROR, detail);
         }
         return LoadResult.failed(Status.NO_DEX_FOUND, "no DEX or VDEX bytecode found");
     }
@@ -188,10 +173,20 @@ final class AthenaDexContainerLoader {
                     Status.MALFORMED_CONTAINER, "truncated VDEX v021 dex section header");
         }
         int dexSize = AthenaDexReader.readI32(data, (int) dexSectionHeaderOff);
+        int dexSharedDataSize = AthenaDexReader.readI32(data, (int) dexSectionHeaderOff + 4);
+        int quickeningInfoSize = AthenaDexReader.readI32(data, (int) dexSectionHeaderOff + 8);
         long dexStart = dexSectionHeaderOff + 12L;
-        if (dexSize <= 0 || dexStart + dexSize > data.length) {
+        if (dexSize <= 0
+                || dexSharedDataSize < 0
+                || quickeningInfoSize < 0
+                || dexStart + dexSize + dexSharedDataSize + quickeningInfoSize > data.length) {
             throw new VdexFormatException(
-                    Status.MALFORMED_CONTAINER, "invalid VDEX v021 dex_size");
+                    Status.MALFORMED_CONTAINER, "invalid VDEX v021 dex section sizes");
+        }
+        if (quickeningInfoSize > 0) {
+            throw new VdexFormatException(
+                    Status.UNSUPPORTED_VDEX_VERSION,
+                    "quickened VDEX v021 is unsupported");
         }
         return parseDexSectionPayload(data, (int) dexStart, (int) (dexStart + dexSize), true);
     }
@@ -240,7 +235,9 @@ final class AthenaDexContainerLoader {
     }
 
     private static void readDexEntriesFromZip(
-            File apk, List<AthenaDexReader.DexImage> out)
+            File apk,
+            List<AthenaDexReader.DexImage> out,
+            long[] remainingTotalBytes)
             throws IOException, AthenaDexReader.DexFormatException {
         try (ZipFile zip = new ZipFile(apk)) {
             List<ZipEntry> dexEntries = new ArrayList<>();
@@ -256,7 +253,7 @@ final class AthenaDexContainerLoader {
             dexEntries.sort(Comparator.comparingInt(
                     entry -> dexEntryOrder(entry.getName())));
             for (ZipEntry entry : dexEntries) {
-                byte[] dexBytes = readBoundedEntry(zip, entry);
+                byte[] dexBytes = readBoundedEntry(zip, entry, remainingTotalBytes);
                 appendBounded(out, AthenaDexReader.parse(dexBytes));
             }
         }
@@ -348,33 +345,38 @@ final class AthenaDexContainerLoader {
         target.addAll(added);
     }
 
-    private static byte[] readBoundedEntry(ZipFile zip, ZipEntry entry) throws IOException {
+    private static byte[] readBoundedEntry(
+            ZipFile zip, ZipEntry entry, long[] remainingTotalBytes) throws IOException {
         long declared = entry.getSize();
-        if (declared > MAX_ENTRY_BYTES) {
+        if (declared > MAX_ENTRY_BYTES || declared > remainingTotalBytes[0]) {
             throw new IOException("DEX entry exceeds size limit");
         }
         try (InputStream input = zip.getInputStream(entry)) {
-            return readBoundedStream(input);
+            return readBoundedStream(input, remainingTotalBytes);
         }
     }
 
-    private static byte[] readBoundedFile(File file) throws IOException {
-        if (file.length() > MAX_ENTRY_BYTES) {
+    private static byte[] readBoundedFile(File file, long[] remainingTotalBytes)
+            throws IOException {
+        long length = file.length();
+        if (length > MAX_ENTRY_BYTES || length > remainingTotalBytes[0]) {
             throw new IOException("VDEX file exceeds size limit");
         }
         try (InputStream input = new FileInputStream(file)) {
-            return readBoundedStream(input);
+            return readBoundedStream(input, remainingTotalBytes);
         }
     }
 
-    private static byte[] readBoundedStream(InputStream input) throws IOException {
+    private static byte[] readBoundedStream(InputStream input, long[] remainingTotalBytes)
+            throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
         int total = 0;
         int read;
         while ((read = input.read(buffer)) != -1) {
             total += read;
-            if (total > MAX_ENTRY_BYTES) {
+            remainingTotalBytes[0] -= read;
+            if (total > MAX_ENTRY_BYTES || remainingTotalBytes[0] < 0L) {
                 throw new IOException("bytecode stream exceeds size limit");
             }
             out.write(buffer, 0, read);

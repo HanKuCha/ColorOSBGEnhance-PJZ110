@@ -94,6 +94,17 @@ public final class AthenaProfileCacheTest {
         File regularFile = tempFolder.newFile("not-a-dir");
         assertFalse(AthenaProfileCache.writeToDisk(
                 regularFile, fp, sampleResolvedProfile(false)));
+
+        // Empty sourceStamps must never be cached or accepted.
+        assertNull(AthenaProfileCache.encode(fp, sampleResolvedProfile(false)));
+
+        // Structural ABI tampering in cached JSON must be rejected.
+        FileStamp stamp = new FileStamp("/system_ext/priv-app/Athena/Athena.apk", 10L, 20L);
+        Fingerprint validFp = new Fingerprint(10, "ROM_A", Collections.singletonList(stamp));
+        String validJson = AthenaProfileCache.encode(validFp, sampleResolvedProfile(true));
+        assertNotNull(validJson);
+        String tampered = validJson.replace("\"java.util.List\"", "\"java.lang.String\"");
+        assertNull(AthenaProfileCache.decode(tampered, validFp));
     }
 
     @Test

@@ -11,8 +11,14 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
@@ -29,11 +35,14 @@ import org.json.JSONObject;
  */
 final class AthenaProfileCache {
     static final String CACHED_PROFILE_ID = "dynamic_cache";
-    static final int SCHEMA_VERSION = 1;
+    static final int SCHEMA_VERSION = 2;
     static final String CACHE_FILE_NAME = "bgenhance_athena_profile_v1.json";
     private static final int MAX_CACHE_BYTES = 64 * 1024;
     private static final int MAX_CALLERS = 64;
     private static final int MAX_PARAMS = 32;
+    private static final String PROC_DETAIL_CLASS = "com.oplus.app.athena.ProcDetailInfo";
+    private static final String CLEAR_RECORD_CLASS = "com.oplus.app.athena.ClearRecord";
+    private static final String KEEP_RECORD_CLASS = "com.oplus.app.athena.KeepRecord";
 
     private AthenaProfileCache() {}
 
@@ -55,6 +64,7 @@ final class AthenaProfileCache {
     static String encode(Fingerprint fingerprint, AthenaProfileSpec profile) {
         Objects.requireNonNull(fingerprint, "fingerprint");
         Objects.requireNonNull(profile, "profile");
+        if (fingerprint.sourceStamps().isEmpty()) return null;
         try {
             JSONObject root = new JSONObject();
             root.put("schema", SCHEMA_VERSION);
@@ -70,13 +80,19 @@ final class AthenaProfileCache {
     }
 
     static AthenaProfileSpec decode(String json, Fingerprint expectedFingerprint) {
-        if (json == null || json.isEmpty() || expectedFingerprint == null) return null;
+        if (json == null || json.isEmpty() || expectedFingerprint == null
+                || expectedFingerprint.sourceStamps().isEmpty()) {
+            return null;
+        }
         if (json.getBytes(StandardCharsets.UTF_8).length > MAX_CACHE_BYTES) return null;
         try {
             JSONObject root = new JSONObject(json);
             if (root.optInt("schema", -1) != SCHEMA_VERSION) return null;
             Fingerprint stored = decodeFingerprint(root.optJSONObject("fingerprint"));
-            if (!expectedFingerprint.equals(stored)) return null;
+            if (stored == null || stored.sourceStamps().isEmpty()
+                    || !expectedFingerprint.equals(stored)) {
+                return null;
+            }
             AthenaProfileSpec decoded = decodeProfile(root.optJSONObject("profile"));
             return decoded == null ? null : decoded.withId(CACHED_PROFILE_ID, true);
         } catch (JSONException | IllegalArgumentException error) {
@@ -85,8 +101,20 @@ final class AthenaProfileCache {
     }
 
     static AthenaProfileSpec readFromDisk(File cacheDir, Fingerprint expectedFingerprint) {
-        if (cacheDir == null || expectedFingerprint == null) return null;
+        if (cacheDir == null || expectedFingerprint == null
+                || expectedFingerprint.sourceStamps().isEmpty()) {
+            return null;
+        }
         File file = new File(cacheDir, CACHE_FILE_NAME);
+        try {
+            Path dirPath = cacheDir.toPath();
+            Path filePath = file.toPath();
+            if (Files.isSymbolicLink(dirPath) || Files.isSymbolicLink(filePath)) {
+                return null;
+            }
+        } catch (RuntimeException error) {
+            return null;
+        }
         if (!file.isFile() || file.length() <= 0 || file.length() > MAX_CACHE_BYTES) {
             return null;
         }
@@ -108,7 +136,10 @@ final class AthenaProfileCache {
 
     static boolean writeToDisk(
             File cacheDir, Fingerprint fingerprint, AthenaProfileSpec profile) {
-        if (cacheDir == null || fingerprint == null || profile == null) return false;
+        if (cacheDir == null || fingerprint == null || profile == null
+                || fingerprint.sourceStamps().isEmpty()) {
+            return false;
+        }
         String encoded = encode(fingerprint, profile);
         if (encoded == null) return false;
         byte[] bytes = encoded.getBytes(StandardCharsets.UTF_8);
@@ -119,7 +150,11 @@ final class AthenaProfileCache {
             if (!cacheDir.isDirectory() && !cacheDir.mkdirs() && !cacheDir.isDirectory()) {
                 return false;
             }
+            Path dirPath = cacheDir.toPath();
+            if (Files.isSymbolicLink(dirPath)) return false;
             File target = new File(cacheDir, CACHE_FILE_NAME);
+            Path targetPath = target.toPath();
+            if (Files.isSymbolicLink(targetPath)) return false;
             temp = new File(
                     cacheDir,
                     CACHE_FILE_NAME + ".tmp." + System.identityHashCode(Thread.currentThread())
@@ -128,17 +163,19 @@ final class AthenaProfileCache {
                 fos.write(bytes);
                 fos.getFD().sync();
             }
-            if (temp.renameTo(target)) {
-                temp = null;
-                return true;
+            Path tempPath = temp.toPath();
+            try {
+                Files.move(
+                        tempPath,
+                        targetPath,
+                        StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException fallback) {
+                Files.move(tempPath, targetPath, StandardCopyOption.REPLACE_EXISTING);
             }
-            // Fallback on filesystems where rename over an existing file fails.
-            if (target.exists() && target.delete() && temp.renameTo(target)) {
-                temp = null;
-                return true;
-            }
-            return false;
-        } catch (IOException | SecurityException error) {
+            temp = null;
+            return true;
+        } catch (IOException | RuntimeException error) {
             return false;
         } finally {
             if (temp != null) {
@@ -283,7 +320,107 @@ final class AthenaProfileCache {
                 accObj.optString("groupUserIdMethod", ""),
                 accObj.optString("groupCandidatesMethod", ""));
 
-        return new AthenaProfileSpec(CACHED_PROFILE_ID, true, caps, callers, shared, acc);
+        AthenaProfileSpec spec = new AthenaProfileSpec(
+                CACHED_PROFILE_ID, true, caps, callers, shared, acc);
+        return hasValidAbiStructure(spec) ? spec : null;
+    }
+
+    private static boolean hasValidAbiStructure(AthenaProfileSpec spec) {
+        MethodDescriptor periodicSingle = spec.capability(Capability.PERIODIC_SINGLE);
+        if (!hasPrivateInstanceSig(periodicSingle, "void",
+                "java.lang.String", "int", PROC_DETAIL_CLASS, CLEAR_RECORD_CLASS)) {
+            return false;
+        }
+        MethodDescriptor periodicList = spec.capability(Capability.PERIODIC_LIST);
+        if (!periodicList.owner().equals(periodicSingle.owner())
+                || !hasPrivateInstanceSig(periodicList, "void",
+                        "java.util.List", CLEAR_RECORD_CLASS, KEEP_RECORD_CLASS, "int")) {
+            return false;
+        }
+        MethodDescriptor tournament = spec.capability(Capability.TOURNAMENT_SINGLE);
+        if (!hasPrivateInstanceSig(tournament, "void",
+                PROC_DETAIL_CLASS, CLEAR_RECORD_CLASS, KEEP_RECORD_CLASS,
+                "int", "int", "java.lang.String")) {
+            return false;
+        }
+        MethodDescriptor memPrerelease = spec.capability(Capability.MEMORY_PRERELEASE);
+        MethodDescriptor memSingle = spec.capability(Capability.MEMORY_SINGLE);
+        MethodDescriptor memGroup = spec.capability(Capability.MEMORY_GROUP);
+        String memOwner = spec.accessors().memoryOwnerClass();
+        if (!memOwner.equals(memPrerelease.owner())
+                || !memOwner.equals(memSingle.owner())
+                || !memOwner.equals(memGroup.owner())) {
+            return false;
+        }
+        String[] prereleaseParams = memPrerelease.parameterTypes();
+        String[] singleParams = memSingle.parameterTypes();
+        String[] groupParams = memGroup.parameterTypes();
+        if (!isPrivateInstance(memPrerelease.modifiers())
+                || !"java.util.List".equals(memPrerelease.returnType())
+                || prereleaseParams.length != 4
+                || !"java.util.List".equals(prereleaseParams[0])
+                || !"java.util.Map".equals(prereleaseParams[1])
+                || !"java.util.Map".equals(prereleaseParams[3])) {
+            return false;
+        }
+        String stateType = prereleaseParams[2];
+        if (!isPrivateInstance(memSingle.modifiers())
+                || !"void".equals(memSingle.returnType())
+                || singleParams.length != 2
+                || !stateType.equals(singleParams[1])) {
+            return false;
+        }
+        if (!isPrivateInstance(memGroup.modifiers())
+                || !"void".equals(memGroup.returnType())
+                || groupParams.length != 3
+                || !stateType.equals(groupParams[1])
+                || singleParams[0].equals(groupParams[0])) {
+            return false;
+        }
+
+        List<SharedMemoryCapability> sharedCaps = spec.sharedMemoryCapabilities();
+        if (!sharedCaps.isEmpty()) {
+            if (sharedCaps.size() != SharedMemoryCapability.values().length) return false;
+            MethodDescriptor exec = spec.sharedMemoryCapability(
+                    SharedMemoryCapability.MEMORY_SHARED_EXECUTOR);
+            MethodDescriptor entry = spec.sharedMemoryCapability(
+                    SharedMemoryCapability.MEMORY_SHARED_ENTRY);
+            String baseClass = spec.accessors().actionCodeDeclaringClass();
+            if (exec == null || entry == null
+                    || !baseClass.equals(exec.owner())
+                    || !baseClass.equals(entry.owner())
+                    || !hasPublicInstanceSig(exec, "void",
+                            "int", "int", "java.lang.String", "int", "int", "int", "int",
+                            "java.lang.String", "java.lang.String", "java.lang.String")
+                    || !hasPublicInstanceSig(entry, "void",
+                            "int", "int", "java.lang.String", "int", "int", "int",
+                            "java.lang.String", "java.lang.String", "java.lang.String")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isPrivateInstance(int modifiers) {
+        int masked = modifiers & ~(Modifier.FINAL | Modifier.SYNCHRONIZED);
+        return masked == Modifier.PRIVATE;
+    }
+
+    private static boolean hasPrivateInstanceSig(
+            MethodDescriptor desc, String returnType, String... params) {
+        return desc != null
+                && isPrivateInstance(desc.modifiers())
+                && returnType.equals(desc.returnType())
+                && Arrays.equals(params, desc.parameterTypes());
+    }
+
+    private static boolean hasPublicInstanceSig(
+            MethodDescriptor desc, String returnType, String... params) {
+        int masked = desc == null ? -1 : (desc.modifiers() & ~(Modifier.FINAL | Modifier.SYNCHRONIZED));
+        return desc != null
+                && masked == Modifier.PUBLIC
+                && returnType.equals(desc.returnType())
+                && Arrays.equals(params, desc.parameterTypes());
     }
 
     private static JSONObject encodeMethod(MethodDescriptor desc) throws JSONException {

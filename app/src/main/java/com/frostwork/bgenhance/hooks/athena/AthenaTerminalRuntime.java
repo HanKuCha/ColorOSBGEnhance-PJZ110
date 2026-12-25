@@ -20,15 +20,20 @@ public final class AthenaTerminalRuntime {
 
     public static CapabilityMatrix inspect(
             ClassLoader loader, AthenaSourceContext sourceContext) {
+        boolean hasDynamicFallback = sourceContext != null && sourceContext.hasApkSources();
         CapabilityMatrix bestStatic = null;
         for (AbiProfile profile : AbiProfile.values()) {
             CapabilityMatrix candidate = inspectProfile(profile, loader);
-            if (candidate.allAvailable()) return candidate;
+            if (candidate.allAvailable()) {
+                if (!hasDynamicFallback || isVerifiedDynamicMatrix(candidate)) {
+                    return candidate;
+                }
+            }
             if (bestStatic == null || isBetterDiagnostic(candidate, bestStatic)) {
                 bestStatic = candidate;
             }
         }
-        if (sourceContext == null || !sourceContext.hasApkSources()) {
+        if (!hasDynamicFallback) {
             return bestStatic;
         }
         return inspectDynamic(loader, sourceContext, bestStatic);
@@ -1231,6 +1236,56 @@ public final class AthenaTerminalRuntime {
                 if (sharedMemoryStatus(shared) == Status.LOOKUP_FAILED) count++;
             }
             return count;
+        }
+
+        public String failureSummary() {
+            final int maxLen = 108;
+            if (dynamicFailure != null) {
+                String base = "profile=" + profileId() + ",reason=" + dynamicFailure;
+                return base.length() <= maxLen ? base : base.substring(0, maxLen);
+            }
+            StringBuilder out = new StringBuilder();
+            out.append("profile=").append(profileId());
+            List<String> failures = new ArrayList<>();
+            for (Capability capability : Capability.values()) {
+                Status s = status(capability);
+                if (s != Status.AVAILABLE) {
+                    failures.add(capability.name().toLowerCase(Locale.ROOT) + "=" + s.name());
+                }
+            }
+            if (profile != null) {
+                for (DirectCaller caller : DirectCaller.values()) {
+                    Status s = callerStatus(caller);
+                    if (s != Status.AVAILABLE) {
+                        failures.add(caller.name().toLowerCase(Locale.ROOT) + "=" + s.name());
+                    }
+                }
+            } else {
+                for (CallerEntry caller : callerEntries) {
+                    if (caller.status() != Status.AVAILABLE) {
+                        failures.add(caller.label().toLowerCase(Locale.ROOT)
+                                + "=" + caller.status().name());
+                    }
+                }
+            }
+            for (SharedMemoryCapability shared : sharedMemoryCapabilities()) {
+                Status s = sharedMemoryStatus(shared);
+                if (s != Status.AVAILABLE) {
+                    failures.add(shared.name().toLowerCase(Locale.ROOT) + "=" + s.name());
+                }
+            }
+            int remaining = failures.size();
+            for (int i = 0; i < failures.size(); i++) {
+                String item = failures.get(i);
+                int reserve = (remaining > 1) ? 6 : 0;
+                if (out.length() + 1 + item.length() + reserve > maxLen) {
+                    out.append(",+").append(remaining);
+                    break;
+                }
+                out.append(',').append(item);
+                remaining--;
+            }
+            return out.length() <= maxLen ? out.toString() : out.substring(0, maxLen);
         }
 
         public String summary() {

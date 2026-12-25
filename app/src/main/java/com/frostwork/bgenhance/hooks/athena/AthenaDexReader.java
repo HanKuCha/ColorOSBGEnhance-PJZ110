@@ -60,6 +60,10 @@ final class AthenaDexReader {
 
         int containerSize;
         if (firstVersion >= 41) {
+            if (length < DEX_V41_HEADER_MIN_SIZE) {
+                throw new DexFormatException(
+                        Reason.MALFORMED_HEADER, "truncated v041 DEX header");
+            }
             containerSize = readU32Checked(data, offset + 0x70, "container_size");
             int headerOffset = readU32Checked(data, offset + 0x74, "header_offset");
             if (headerOffset != 0) {
@@ -85,7 +89,7 @@ final class AthenaDexReader {
                 throw new DexFormatException(
                         Reason.MALFORMED_HEADER, "too many logical DEX headers in container");
             }
-            if (headerPos + DEX_HEADER_MIN_SIZE > containerEnd) {
+            if ((long) headerPos + DEX_HEADER_MIN_SIZE > containerEnd) {
                 throw new DexFormatException(
                         Reason.MALFORMED_HEADER, "truncated logical DEX header");
             }
@@ -96,12 +100,13 @@ final class AthenaDexReader {
             if (endian != ENDIAN_CONSTANT
                     || headerSize < DEX_HEADER_MIN_SIZE
                     || fileSize < headerSize
-                    || headerPos + fileSize > containerEnd) {
+                    || (long) headerPos + fileSize > containerEnd) {
                 throw new DexFormatException(
                         Reason.MALFORMED_HEADER, "invalid logical DEX header bounds");
             }
             if (version >= 41) {
-                if (headerSize < DEX_V41_HEADER_MIN_SIZE) {
+                if (headerSize < DEX_V41_HEADER_MIN_SIZE
+                        || (long) headerPos + DEX_V41_HEADER_MIN_SIZE > containerEnd) {
                     throw new DexFormatException(
                             Reason.MALFORMED_HEADER, "invalid v041 header_size");
                 }
@@ -498,9 +503,21 @@ final class AthenaDexReader {
             }
             if (targets.isEmpty() || methodIdsSize == 0) return result;
 
+            Set<String> targetOwners = new LinkedHashSet<>();
+            Set<String> targetNames = new LinkedHashSet<>();
+            for (MethodRef target : targets) {
+                targetOwners.add(target.ownerDescriptor());
+                targetNames.add(target.name());
+            }
+
             MethodRef[] targetByMethodIdx = new MethodRef[methodIdsSize];
             int matchedCount = 0;
             for (int mid = 0; mid < methodIdsSize; mid++) {
+                int entryPos = baseOffset + methodIdsOff + mid * 8;
+                int nameIdx = readU32Checked(data, entryPos + 4, "method_name_idx");
+                if (!targetNames.contains(stringAt(nameIdx))) continue;
+                int classIdx = readU16(data, entryPos);
+                if (!targetOwners.contains(typeDescriptor(classIdx))) continue;
                 MethodRef candidate = methodAt(mid);
                 if (targets.contains(candidate)) {
                     targetByMethodIdx[mid] = candidate;
@@ -615,6 +632,20 @@ final class AthenaDexReader {
                 UlebResult vmRes = readUleb128(data, dmRes.nextPos, endOffset);
                 cursor = vmRes.nextPos;
 
+                long remaining = endOffset - cursor;
+                long totalFields = (long) sfRes.value + ifRes.value;
+                long totalMethods = (long) dmRes.value + vmRes.value;
+                if (sfRes.value > fieldIdsSize
+                        || ifRes.value > fieldIdsSize
+                        || totalFields > fieldIdsSize
+                        || dmRes.value > methodIdsSize
+                        || vmRes.value > methodIdsSize
+                        || totalMethods > methodIdsSize
+                        || totalFields * 2L + totalMethods * 3L > remaining) {
+                    throw new DexFormatException(
+                            Reason.MALFORMED_SECTION, "class_data item count exceeds bounds");
+                }
+
                 if (sfRes.value > 0) {
                     List<DexField> list = new ArrayList<>(sfRes.value);
                     int fieldIdx = 0;
@@ -622,7 +653,12 @@ final class AthenaDexReader {
                         UlebResult diff = readUleb128(data, cursor, endOffset);
                         UlebResult flags = readUleb128(data, diff.nextPos, endOffset);
                         cursor = flags.nextPos;
-                        fieldIdx += diff.value;
+                        long nextIdx = (long) fieldIdx + diff.value;
+                        if (nextIdx >= fieldIdsSize) {
+                            throw new DexFormatException(
+                                    Reason.MALFORMED_SECTION, "static field index out of bounds");
+                        }
+                        fieldIdx = (int) nextIdx;
                         list.add(new DexField(fieldAt(fieldIdx), flags.value));
                     }
                     staticFields = Collections.unmodifiableList(list);
@@ -635,7 +671,12 @@ final class AthenaDexReader {
                         UlebResult diff = readUleb128(data, cursor, endOffset);
                         UlebResult flags = readUleb128(data, diff.nextPos, endOffset);
                         cursor = flags.nextPos;
-                        fieldIdx += diff.value;
+                        long nextIdx = (long) fieldIdx + diff.value;
+                        if (nextIdx >= fieldIdsSize) {
+                            throw new DexFormatException(
+                                    Reason.MALFORMED_SECTION, "instance field index out of bounds");
+                        }
+                        fieldIdx = (int) nextIdx;
                         list.add(new DexField(fieldAt(fieldIdx), flags.value));
                     }
                     instanceFields = Collections.unmodifiableList(list);
@@ -649,7 +690,12 @@ final class AthenaDexReader {
                         UlebResult flags = readUleb128(data, diff.nextPos, endOffset);
                         UlebResult codeOff = readUleb128(data, flags.nextPos, endOffset);
                         cursor = codeOff.nextPos;
-                        methodIdx += diff.value;
+                        long nextIdx = (long) methodIdx + diff.value;
+                        if (nextIdx >= methodIdsSize) {
+                            throw new DexFormatException(
+                                    Reason.MALFORMED_SECTION, "direct method index out of bounds");
+                        }
+                        methodIdx = (int) nextIdx;
                         list.add(new DexMethod(this, methodAt(methodIdx), flags.value, codeOff.value));
                     }
                     directMethods = Collections.unmodifiableList(list);
@@ -663,7 +709,12 @@ final class AthenaDexReader {
                         UlebResult flags = readUleb128(data, diff.nextPos, endOffset);
                         UlebResult codeOff = readUleb128(data, flags.nextPos, endOffset);
                         cursor = codeOff.nextPos;
-                        methodIdx += diff.value;
+                        long nextIdx = (long) methodIdx + diff.value;
+                        if (nextIdx >= methodIdsSize) {
+                            throw new DexFormatException(
+                                    Reason.MALFORMED_SECTION, "virtual method index out of bounds");
+                        }
+                        methodIdx = (int) nextIdx;
                         list.add(new DexMethod(this, methodAt(methodIdx), flags.value, codeOff.value));
                     }
                     virtualMethods = Collections.unmodifiableList(list);
@@ -1038,7 +1089,12 @@ final class AthenaDexReader {
                 return new String(out, 0, outIndex);
             }
             if (outIndex >= out.length) {
-                out = Arrays.copyOf(out, out.length + 16);
+                int maxPossible = end - start;
+                int doubled = out.length > Integer.MAX_VALUE / 2
+                        ? maxPossible
+                        : Math.max(out.length + 16, out.length * 2);
+                int nextLen = Math.max(outIndex + 1, Math.min(doubled, maxPossible));
+                out = Arrays.copyOf(out, nextLen);
             }
             if ((a & 0x80) == 0) {
                 out[outIndex++] = (char) a;

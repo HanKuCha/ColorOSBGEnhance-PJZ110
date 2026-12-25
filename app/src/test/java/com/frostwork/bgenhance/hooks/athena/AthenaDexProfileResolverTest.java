@@ -127,6 +127,81 @@ public final class AthenaDexProfileResolverTest {
         assertEquals(Failure.AMBIGUOUS_ACTION_CODE_METHOD, resolution.failureOrNull());
     }
 
+    @Test
+    public void omitsUnlinkedSharedMemoryExecutorEvenWhenTenArgHasKillStrings() throws Exception {
+        SyntheticDexBuilder builder = new SyntheticDexBuilder();
+        populateBaseClasses(builder, false, false, false, true, false);
+        // Add an unlinked 10-arg method with kill strings on z9.b0; entryKill never invokes it.
+        // Build via a fresh class table by adding a dedicated helper below.
+        SyntheticDexBuilder unlinked = new SyntheticDexBuilder();
+        SyntheticDexBuilder.ClassBuilder base =
+                unlinked.addClass("Lz9/b0;", OBJ, Modifier.PUBLIC);
+        base.instanceField("rawCode", "I", Modifier.PRIVATE);
+        base.instanceField("subCode", "I", Modifier.PRIVATE);
+        base.method("code", Modifier.PUBLIC, "I")
+                .iget("Lz9/b0;", "I", "subCode")
+                .ifLez()
+                .iget("Lz9/b0;", "I", "rawCode")
+                .returnVoid();
+        base.method("entryKill", Modifier.PUBLIC, "V",
+                        "I", "I", STR, "I", "I", "I", STR, STR, STR)
+                .returnVoid();
+        base.method("execKill", Modifier.PUBLIC, "V",
+                        "I", "I", STR, "I", "I", "I", "I", STR, STR, STR)
+                .constString("pid")
+                .constString("uid")
+                .constString("pkg")
+                .constString("proc")
+                .returnVoid();
+        unlinked.addClass("Lz9/a0;", "Lz9/b0;", Modifier.PUBLIC);
+        SyntheticDexBuilder.ClassBuilder periodic =
+                unlinked.addClass("Lz9/p1;", OBJ, Modifier.PUBLIC);
+        periodic.method("ps", Modifier.PRIVATE, "V", STR, "I", PROC, CLEAR)
+                .constString("PeriodicDeepClearAction").constInt(321).returnVoid();
+        periodic.method("pl", Modifier.PRIVATE, "V", LIST, CLEAR, KEEP, "I")
+                .constString("PeriodicDeepClearAction").constInt(322).returnVoid();
+        periodic.method("callPs", Modifier.PRIVATE, "V", LIST, MAP, CLEAR, KEEP, "I")
+                .invokeDirect("Lz9/p1;", "ps", "V", STR, "I", PROC, CLEAR).returnVoid();
+        periodic.method("callPl", Modifier.PUBLIC, "V")
+                .invokeDirect("Lz9/p1;", "pl", "V", LIST, CLEAR, KEEP, "I").returnVoid();
+        SyntheticDexBuilder.ClassBuilder tournament =
+                unlinked.addClass("Lz9/t2;", "Lz9/b0;", Modifier.PUBLIC);
+        tournament.method("ts", Modifier.PRIVATE, "V", PROC, CLEAR, KEEP, "I", "I", STR)
+                .constString("ClearSpecAppAction").returnVoid();
+        tournament.method("tc0", Modifier.PRIVATE, "V", "I")
+                .invokeDirect("Lz9/t2;", "ts", "V", PROC, CLEAR, KEEP, "I", "I", STR).returnVoid();
+        unlinked.addClass("Lq7/s6;", OBJ, Modifier.PUBLIC);
+        unlinked.addClass("Lq7/r5;", OBJ, Modifier.PUBLIC);
+        SyntheticDexBuilder.ClassBuilder cand = unlinked.addClass("Lq7/c4;", OBJ, Modifier.PUBLIC);
+        cand.instanceField("p", PROC, Modifier.PRIVATE);
+        cand.method("gInfo", Modifier.PUBLIC, PROC).iget("Lq7/c4;", PROC, "p").returnVoid();
+        cand.method("gPkg", Modifier.PUBLIC, STR).iget("Lq7/c4;", PROC, "p").iget(PROC, STR, "pkgName").returnVoid();
+        cand.method("gProc", Modifier.PUBLIC, STR).iget("Lq7/c4;", PROC, "p").iget(PROC, STR, "procName").returnVoid();
+        cand.method("gPid", Modifier.PUBLIC, "I").iget("Lq7/c4;", PROC, "p").iget(PROC, "I", "pid").returnVoid();
+        cand.method("gUid", Modifier.PUBLIC, "I").iget("Lq7/c4;", PROC, "p").iget(PROC, "I", "uid").returnVoid();
+        cand.method("gUser", Modifier.PUBLIC, "I").iget("Lq7/c4;", PROC, "p").iget(PROC, "I", "userId").returnVoid();
+        SyntheticDexBuilder.ClassBuilder group = unlinked.addClass("Lq7/g5;", OBJ, Modifier.PUBLIC);
+        group.instanceField("fPkg", STR, Modifier.PRIVATE);
+        group.instanceField("fUser", "I", Modifier.PRIVATE);
+        group.instanceField("fMap", MAP, Modifier.PRIVATE);
+        group.method("toString", Modifier.PUBLIC, STR).constString("packageName:").constString(", userId:").iget("Lq7/g5;", STR, "fPkg").iget("Lq7/g5;", "I", "fUser").returnVoid();
+        group.method("grpPkg", Modifier.PUBLIC, STR).iget("Lq7/g5;", STR, "fPkg").returnVoid();
+        group.method("grpUser", Modifier.PUBLIC, "I").iget("Lq7/g5;", "I", "fUser").returnVoid();
+        group.method("grpMap", Modifier.PUBLIC, MAP).iget("Lq7/g5;", MAP, "fMap").returnVoid();
+        SyntheticDexBuilder.ClassBuilder memory = unlinked.addClass("Lq7/m3;", OBJ, Modifier.PUBLIC);
+        memory.instanceField("act", "Lz9/a0;", Modifier.PRIVATE | Modifier.FINAL);
+        memory.method("mp", Modifier.PRIVATE, LIST, LIST, MAP, "Lq7/s6;", MAP).constString("MemoryGuardAction").constString("memory_guard_proc_sort_rule").returnVoid();
+        memory.method("ms", Modifier.PRIVATE, "V", "Lq7/c4;", "Lq7/s6;").constString("MemoryGuardAction").constString("releaseMemory kill ").returnVoid();
+        memory.method("mg", Modifier.PRIVATE, "V", "Lq7/g5;", "Lq7/s6;", "Lq7/r5;").constString("MemoryGuardAction").constString(", FastClear[").returnVoid();
+        memory.method("callMp", Modifier.PRIVATE, LIST, LIST, MAP, MAP, "Lq7/s6;", "Z", "Z").invokeDirect("Lq7/m3;", "mp", LIST, LIST, MAP, "Lq7/s6;", MAP).returnVoid();
+        memory.method("callMem", Modifier.PRIVATE, "V", LIST, "Lq7/s6;", MAP).invokeDirect("Lq7/m3;", "ms", "V", "Lq7/c4;", "Lq7/s6;").invokeDirect("Lq7/m3;", "mg", "V", "Lq7/g5;", "Lq7/s6;", "Lq7/r5;").returnVoid();
+
+        Resolution res = AthenaDexProfileResolver.resolve(
+                AthenaDexReader.parse(unlinked.buildDex35()));
+        assertTrue(String.valueOf(res.failureOrNull()), res.isResolved());
+        assertTrue(res.profileOrNull().sharedMemoryCapabilities().isEmpty());
+    }
+
     static byte[] buildNovelAthenaDex(
             boolean includeExtraCaller,
             boolean includeSharedExecutors,

@@ -843,7 +843,7 @@ public final class AthenaTerminalGate {
                 }
             }
         }
-        return (lookupFailed ? "FAILED_FAIL_OPEN:" : "UNSUPPORTED_") + matrix.summary();
+        return (lookupFailed ? "FAILED_FAIL_OPEN:" : "UNSUPPORTED_") + matrix.failureSummary();
     }
 
     private static int installHook(
