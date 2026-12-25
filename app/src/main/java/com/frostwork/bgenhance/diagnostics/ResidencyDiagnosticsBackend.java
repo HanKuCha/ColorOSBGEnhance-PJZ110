@@ -29,6 +29,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
@@ -56,8 +57,8 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
     private final AtomicBoolean closed = new AtomicBoolean();
     private final AtomicLong writeGeneration = new AtomicLong();
     private final AtomicLong appliedClearGeneration = new AtomicLong();
-    private final AtomicLong admissionEpoch = new AtomicLong(-1L);
-    private final AtomicLong admissionEpochCutoffElapsedNanos = new AtomicLong(-1L);
+    private final AtomicReference<AdmissionEpochState> admissionState =
+            new AtomicReference<>(AdmissionEpochState.UNAVAILABLE);
     private final AtomicLong acceptedWrites = new AtomicLong();
     private final AtomicLong droppedWrites = new AtomicLong();
     private final AtomicLong committedWrites = new AtomicLong();
@@ -65,6 +66,9 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
     private final CompletableFuture<Void> closeCompletion = new CompletableFuture<>();
     private int pendingCommands;
     private int queuedWrites;
+    private ScheduledFuture<?> drainFuture;
+    private long drainScheduledDelayMillis = Long.MAX_VALUE;
+    private volatile long lastMaintenanceAtMillis;
     private volatile ScheduledFuture<?> maintenanceFuture;
     private volatile ResidencyDiagnosticsStorage storage;
 
@@ -169,7 +173,7 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
         int queuedAfter;
         synchronized (stateLock) {
             DiagnosticsWriteBatch.BatchIdentity identity = batch.batchIdentity;
-            long currentAdmissionEpoch = admissionEpoch.get();
+            long currentAdmissionEpoch = admissionState.get().epoch;
             boolean epochAccepted = identity == null
                     || (currentAdmissionEpoch >= 0L
                     && identity.epoch == currentAdmissionEpoch);
@@ -208,7 +212,7 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
         String rejection = "";
         synchronized (stateLock) {
             DiagnosticsWriteBatch.BatchIdentity identity = batch.batchIdentity;
-            long currentAdmissionEpoch = admissionEpoch.get();
+            long currentAdmissionEpoch = admissionState.get().epoch;
             if (closed.get()) {
                 rejection = "backend_closed";
             } else if (currentAdmissionEpoch < 0L
@@ -317,8 +321,8 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
                         if (!closed.get()
                                 && writeGeneration.get() == requestedGeneration
                                 && appliedClearGeneration.get() >= requestedGeneration) {
-                            admissionEpochCutoffElapsedNanos.set(epochCutoffElapsedNanos);
-                            admissionEpoch.set(epoch);
+                            admissionState.set(new AdmissionEpochState(
+                                    epoch, epochCutoffElapsedNanos));
                         }
                     }
                     result.complete(epoch);
@@ -338,11 +342,11 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
 
     /** Current wire epoch accepted by the non-blocking Provider boundary. */
     public long admissionEpoch() {
-        return admissionEpoch.get();
+        return admissionState.get().epoch;
     }
 
     public long admissionEpochCutoffElapsedNanos() {
-        return admissionEpochCutoffElapsedNanos.get();
+        return admissionState.get().cutoffElapsedNanos;
     }
 
     public CompletableFuture<DiagnosticsQuery.ExportSnapshot> exportAsync(
@@ -360,22 +364,17 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
         CompletableFuture<DiagnosticsQuery.ClearResult> result = new CompletableFuture<>();
         long clearGeneration;
         long previousGeneration;
-        long previousAdmissionEpoch;
-        long previousAdmissionEpochCutoffElapsedNanos;
+        AdmissionEpochState previousAdmission;
         boolean submitted;
         synchronized (stateLock) {
             if (closed.get() || pendingCommands >= commandCapacity) {
                 submitted = false;
                 clearGeneration = -1L;
                 previousGeneration = writeGeneration.get();
-                previousAdmissionEpoch = admissionEpoch.get();
-                previousAdmissionEpochCutoffElapsedNanos =
-                        admissionEpochCutoffElapsedNanos.get();
+                previousAdmission = admissionState.get();
             } else {
                 previousGeneration = writeGeneration.get();
-                previousAdmissionEpoch = admissionEpoch.getAndSet(-1L);
-                previousAdmissionEpochCutoffElapsedNanos =
-                        admissionEpochCutoffElapsedNanos.get();
+                previousAdmission = admissionState.getAndSet(AdmissionEpochState.UNAVAILABLE);
                 clearGeneration = previousGeneration + 1L;
                 writeGeneration.set(clearGeneration);
                 submitted = submitCommandLocked(() -> {
@@ -404,9 +403,7 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
                 });
                 if (!submitted) {
                     writeGeneration.set(previousGeneration);
-                    admissionEpochCutoffElapsedNanos.set(
-                            previousAdmissionEpochCutoffElapsedNanos);
-                    admissionEpoch.set(previousAdmissionEpoch);
+                    admissionState.set(previousAdmission);
                 }
             }
         }
@@ -423,9 +420,8 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
                 && result.epochCutoffElapsedNanos >= 0L) {
             synchronized (stateLock) {
                 if (!closed.get() && writeGeneration.get() == clearGeneration) {
-                    admissionEpochCutoffElapsedNanos.set(
-                            result.epochCutoffElapsedNanos);
-                    admissionEpoch.set(result.epoch);
+                    admissionState.set(new AdmissionEpochState(
+                            result.epoch, result.epochCutoffElapsedNanos));
                 }
             }
             return;
@@ -434,22 +430,19 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
     }
 
     private void restoreAdmissionAfterFailedClear(long clearGeneration) {
-        long restored = -1L;
-        long restoredCutoffElapsedNanos = -1L;
+        AdmissionEpochState restored = AdmissionEpochState.UNAVAILABLE;
         try {
             long storedEpoch = storage().currentEpoch();
             long storedCutoffElapsedNanos = storage().currentEpochCutoffElapsedNanos();
             if (storedEpoch >= 0L && storedCutoffElapsedNanos >= 0L) {
-                restored = storedEpoch;
-                restoredCutoffElapsedNanos = storedCutoffElapsedNanos;
+                restored = new AdmissionEpochState(storedEpoch, storedCutoffElapsedNanos);
             }
         } catch (Throwable ignored) {
             // An uncertain clear must keep wire admission closed.
         }
         synchronized (stateLock) {
             if (!closed.get() && writeGeneration.get() == clearGeneration) {
-                admissionEpochCutoffElapsedNanos.set(restoredCutoffElapsedNanos);
-                admissionEpoch.set(restored);
+                admissionState.set(restored);
             }
         }
     }
@@ -479,8 +472,10 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
         boolean schedulingFailed = false;
         synchronized (stateLock) {
             if (!closed.compareAndSet(false, true)) return closeCompletion;
-            admissionEpoch.set(-1L);
-            admissionEpochCutoffElapsedNanos.set(-1L);
+            admissionState.set(AdmissionEpochState.UNAVAILABLE);
+            if (drainFuture != null) drainFuture.cancel(false);
+            drainFuture = null;
+            drainScheduledDelayMillis = Long.MAX_VALUE;
             ScheduledFuture<?> periodic = maintenanceFuture;
             if (periodic != null) periodic.cancel(false);
             try {
@@ -600,25 +595,51 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
 
     private boolean requestDrain(long delayMillis) {
         // Once close owns the barrier it will drain every batch accepted before close.
-        if (closed.get() || !drainScheduled.compareAndSet(false, true)) return true;
-        try {
-            executor.schedule(() -> {
-                try {
-                    drainOneBatch(appliedClearGeneration.get());
-                } finally {
-                    drainScheduled.set(false);
-                    PendingBatch next = peekBatch();
-                    if (next != null && next.generation <= appliedClearGeneration.get()) {
-                        requestDrain(queuedWriteCount() >= policy.batchSize
-                                ? 0L : policy.flushDelayMillis);
-                    }
+        if (closed.get()) return true;
+        long boundedDelay = Math.max(0L, delayMillis);
+        synchronized (stateLock) {
+            if (closed.get()) return true;
+            if (drainScheduled.get()) {
+                if (boundedDelay >= drainScheduledDelayMillis
+                        || drainFuture == null
+                        || drainFuture.isDone()
+                        || !drainFuture.cancel(false)) {
+                    return true;
                 }
-            }, Math.max(0L, delayMillis), TimeUnit.MILLISECONDS);
-            return true;
-        } catch (Throwable error) {
-            drainScheduled.set(false);
-            failedBatches.incrementAndGet();
-            return false;
+                drainFuture = null;
+                drainScheduledDelayMillis = Long.MAX_VALUE;
+            }
+            drainScheduled.set(true);
+            drainScheduledDelayMillis = boundedDelay;
+            try {
+                drainFuture = executor.schedule(() -> {
+                    synchronized (stateLock) {
+                        drainFuture = null;
+                        drainScheduledDelayMillis = Long.MAX_VALUE;
+                    }
+                    try {
+                        drainOneBatch(appliedClearGeneration.get());
+                    } finally {
+                        drainScheduled.set(false);
+                        PendingBatch next = peekBatch();
+                        if (next != null && next.generation <= appliedClearGeneration.get()) {
+                            long nextDelay = next.durableCompletion != null
+                                    || queuedWriteCount() >= policy.batchSize
+                                    ? 0L : policy.flushDelayMillis;
+                            if (!requestDrain(nextDelay)) {
+                                rejectQueuedDurableBatches("backend_unavailable");
+                            }
+                        }
+                    }
+                }, boundedDelay, TimeUnit.MILLISECONDS);
+                return true;
+            } catch (Throwable error) {
+                drainFuture = null;
+                drainScheduledDelayMillis = Long.MAX_VALUE;
+                drainScheduled.set(false);
+                failedBatches.incrementAndGet();
+                return false;
+            }
         }
     }
 
@@ -665,7 +686,12 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
         if (writeResult == ResidencyDiagnosticsStorage.WriteResult.COMMITTED) {
             committedWrites.addAndGet(drained);
             completeDurable(pending, DurableWriteResult.committed(drained));
-            performRegularMaintenanceSafely(current);
+            long now = System.currentTimeMillis();
+            if (lastMaintenanceAtMillis == 0L
+                    || now - lastMaintenanceAtMillis >= policy.maintenanceIntervalMillis) {
+                lastMaintenanceAtMillis = now;
+                performRegularMaintenanceSafely(current);
+            }
         } else if (writeResult == ResidencyDiagnosticsStorage.WriteResult.REPLAYED) {
             completeDurable(pending, DurableWriteResult.replayed(drained));
         } else if (writeResult != null && writeResult.isRejected()) {
@@ -836,19 +862,18 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
     private DiagnosticsQuery.ExportSnapshot buildExport(
             DiagnosticsQuery.ExportOptions options, List<String> featureIds) {
         EventExportResult eventResult = readEventsForExport(options.recentEventLimit);
+        boolean includeApplication = options.includePackageNames || options.includeUids;
         AggregateExportResult aggregateResult =
-                readAggregatesForExport(options.aggregateLimit);
+                readAggregatesForExport(options.aggregateLimit, includeApplication);
 
-        int rawProbeLimit = Math.min(
-                policy.rawAggregateRowLimit, safeIncrement(options.rawHookLimit));
+        int rawProbeLimit = safeIncrement(options.rawHookLimit);
         List<DiagnosticsQuery.RawHookSummary> rawProbe = storage().queryRawHooks(
                 0L, Long.MAX_VALUE, rawProbeLimit);
         boolean rawHasMore = rawProbe.size() > options.rawHookLimit;
         List<DiagnosticsQuery.RawHookSummary> rawHooks = copyAtMost(
                 rawProbe, options.rawHookLimit);
 
-        int hookProbeLimit = Math.min(
-                policy.hookStateLimit, safeIncrement(options.hookStateLimit));
+        int hookProbeLimit = safeIncrement(options.hookStateLimit);
         List<DiagnosticsHookState> hookProbe = storage().queryHookStates(hookProbeLimit);
         boolean hookHasMore = hookProbe.size() > options.hookStateLimit;
         List<DiagnosticsHookState> hookStates = copyAtMost(
@@ -930,9 +955,14 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
         return new EventExportResult(items, pagesRead, hasMore, errorCode);
     }
 
-    private AggregateExportResult readAggregatesForExport(int requestedLimit) {
-        DiagnosticsQuery.AggregateQuery query = DiagnosticsQuery.AggregateQuery.builder()
-                .dimension(DiagnosticsQuery.AggregateDimension.APPLICATION)
+    private AggregateExportResult readAggregatesForExport(
+            int requestedLimit, boolean includeApplication) {
+        DiagnosticsQuery.AggregateQuery.Builder queryBuilder =
+                DiagnosticsQuery.AggregateQuery.builder();
+        if (includeApplication) {
+            queryBuilder.dimension(DiagnosticsQuery.AggregateDimension.APPLICATION);
+        }
+        DiagnosticsQuery.AggregateQuery query = queryBuilder
                 .dimension(DiagnosticsQuery.AggregateDimension.FEATURE)
                 .dimension(DiagnosticsQuery.AggregateDimension.HOOK_TARGET)
                 .dimension(DiagnosticsQuery.AggregateDimension.BEHAVIOR)
@@ -1259,11 +1289,13 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
                 || "FEATURES_INSTALLED".equals(normalized)
                 || "BOOTSTRAP_FAILED".equals(normalized)
                 || "CONFIG_READY".equals(normalized)
-                || "CONFIG_ERROR".equals(normalized)) return normalized;
+                || "CONFIG_ERROR".equals(normalized)
+                || "IDENTITY_READY".equals(normalized)) return normalized;
         if (ModuleRuntimeStatus.isFeaturesInstalled(normalized)) {
             return "FEATURES_INSTALLED";
         }
         if (normalized.startsWith("INSTALLED")) return "INSTALLED";
+        if (normalized.startsWith("NOT_APPLICABLE")) return "NOT_APPLICABLE";
         if (normalized.startsWith("FAILED")) return "FAILED";
         if (normalized.startsWith("UNSUPPORTED")) return "UNSUPPORTED";
         if (normalized.startsWith("SKIPPED")) return "SKIPPED";
@@ -1273,7 +1305,9 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
 
     private static String exportFeatureId(
             String value, DiagnosticsQuery.ExportOptions options) {
-        if (options.includeSensitiveDetails) return value;
+        if (options.includeSensitiveDetails || value == null || value.isEmpty()) {
+            return value == null ? "" : value;
+        }
         return FeatureIds.all().contains(value) ? value : UNKNOWN_EXPORTED_VALUE;
     }
 
@@ -1412,6 +1446,17 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
 
         static DurableWriteResult rejected(int itemCount, String errorCode) {
             return new DurableWriteResult(false, false, itemCount, errorCode);
+        }
+    }
+
+    private static final class AdmissionEpochState {
+        static final AdmissionEpochState UNAVAILABLE = new AdmissionEpochState(-1L, -1L);
+        final long epoch;
+        final long cutoffElapsedNanos;
+
+        AdmissionEpochState(long epoch, long cutoffElapsedNanos) {
+            this.epoch = epoch;
+            this.cutoffElapsedNanos = cutoffElapsedNanos;
         }
     }
 

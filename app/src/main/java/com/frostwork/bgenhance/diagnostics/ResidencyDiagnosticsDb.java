@@ -7,6 +7,7 @@ import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import android.os.SystemClock;
+import com.frostwork.bgenhance.DiagnosticsResult;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -81,6 +82,11 @@ public final class ResidencyDiagnosticsDb extends SQLiteOpenHelper
 
     @Override
     public void onCreate(SQLiteDatabase db) {
+        try {
+            executePragma(db, "PRAGMA auto_vacuum=INCREMENTAL");
+        } catch (Throwable ignored) {
+            // Best-effort space reclamation mode.
+        }
         createLatestSchema(db);
     }
 
@@ -210,6 +216,13 @@ public final class ResidencyDiagnosticsDb extends SQLiteOpenHelper
     public void performMaintenance(long nowMillis, boolean storagePressure) {
         SQLiteDatabase db = getWritableDatabase();
         long now = nowMillis > 0L ? nowMillis : System.currentTimeMillis();
+        if (storagePressure) {
+            try {
+                checkpointWal(db);
+            } catch (Throwable ignored) {
+                // Continue into emergency row pruning even if pre-checkpoint cannot run.
+            }
+        }
         db.beginTransactionNonExclusive();
         try {
             if (storagePressure) {
@@ -220,6 +233,12 @@ public final class ResidencyDiagnosticsDb extends SQLiteOpenHelper
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();
+        }
+        try {
+            executePragma(db, "PRAGMA incremental_vacuum("
+                    + (storagePressure ? 256 : 64) + ")");
+        } catch (Throwable ignored) {
+            // Non-fatal if database uses auto_vacuum=NONE from an older install.
         }
         if (storagePressure) checkpointWal(db);
     }
@@ -305,8 +324,9 @@ public final class ResidencyDiagnosticsDb extends SQLiteOpenHelper
     @Override
     public List<DiagnosticsQuery.RawHookSummary> queryRawHooks(
             long fromInclusive, long toExclusive, int requestedLimit) {
-        int limit = Math.max(1, Math.min(
-                policy.rawAggregateRowLimit, requestedLimit));
+        int maxProbe = policy.rawAggregateRowLimit == Integer.MAX_VALUE
+                ? Integer.MAX_VALUE : policy.rawAggregateRowLimit + 1;
+        int limit = Math.max(1, Math.min(maxProbe, requestedLimit));
         long fromBucket = DiagnosticsValues.dayBucket(Math.max(0L, fromInclusive));
         long to = toExclusive <= 0L ? Long.MAX_VALUE : toExclusive;
         long toBucket = to == Long.MAX_VALUE
@@ -353,14 +373,38 @@ public final class ResidencyDiagnosticsDb extends SQLiteOpenHelper
                 }
             }
         } else {
+            ArrayList<String> requestedIds = new ArrayList<>();
             int count = 0;
             for (String requested : featureIds) {
                 if (count++ >= policy.featureTotalLimit) break;
                 String featureId = DiagnosticsValues.id(requested);
                 if (featureId.isEmpty() || rows.containsKey(featureId)) continue;
-                DiagnosticsQuery.FeatureStats value = queryFeatureStats(featureId);
-                rows.put(featureId, value == null
-                        ? DiagnosticsQuery.FeatureStats.empty(featureId) : value);
+                rows.put(featureId, DiagnosticsQuery.FeatureStats.empty(featureId));
+                requestedIds.add(featureId);
+            }
+            if (!requestedIds.isEmpty()) {
+                StringBuilder selection = new StringBuilder("feature_id IN (");
+                String[] args = new String[requestedIds.size()];
+                for (int i = 0; i < requestedIds.size(); i++) {
+                    if (i > 0) selection.append(',');
+                    selection.append('?');
+                    args[i] = requestedIds.get(i);
+                }
+                selection.append(')');
+                try (Cursor cursor = getReadableDatabase().query(
+                        TABLE_FEATURE_TOTALS,
+                        FEATURE_TOTAL_PROJECTION,
+                        selection.toString(),
+                        args,
+                        null,
+                        null,
+                        null,
+                        String.valueOf(requestedIds.size()))) {
+                    while (cursor.moveToNext()) {
+                        DiagnosticsQuery.FeatureStats value = readFeatureStats(cursor);
+                        rows.put(value.featureId, value);
+                    }
+                }
             }
         }
         return new DiagnosticsQuery.HomeStatsSnapshot(rows, "");
@@ -368,8 +412,9 @@ public final class ResidencyDiagnosticsDb extends SQLiteOpenHelper
 
     @Override
     public List<DiagnosticsHookState> queryHookStates(int requestedLimit) {
-        int limit = Math.max(1, Math.min(
-                Math.min(512, policy.hookStateLimit), requestedLimit));
+        int baseMax = Math.min(512, policy.hookStateLimit);
+        int maxProbe = baseMax == Integer.MAX_VALUE ? Integer.MAX_VALUE : baseMax + 1;
+        int limit = Math.max(1, Math.min(maxProbe, requestedLimit));
         ArrayList<DiagnosticsHookState> states = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().query(
                 TABLE_HOOK_STATES,
@@ -525,7 +570,7 @@ public final class ResidencyDiagnosticsDb extends SQLiteOpenHelper
                 event.featureId,
                 1L,
                 DiagnosticsValues.isBlocked(event.result) ? 1L : 0L,
-                DiagnosticsValues.isFailOpen(event.result) ? 1L : 0L,
+                isAnomalousFailOpen(event) ? 1L : 0L,
                 event.timestampMillis,
                 event.packageName,
                 event.processId,
@@ -573,8 +618,14 @@ public final class ResidencyDiagnosticsDb extends SQLiteOpenHelper
         values.put("raw_hit_count", event.rawHitCount);
         values.put("identity_resolved", event.identityResolved ? 1 : 0);
         values.put("blocked", DiagnosticsValues.isBlocked(event.result) ? 1 : 0);
-        values.put("fail_open", DiagnosticsValues.isFailOpen(event.result) ? 1 : 0);
+        values.put("fail_open", isAnomalousFailOpen(event) ? 1 : 0);
         return values;
+    }
+
+    private static boolean isAnomalousFailOpen(NormalizedDiagnosticsEvent event) {
+        String reason = !event.failOpenReason.isEmpty()
+                ? event.failOpenReason : event.decision;
+        return DiagnosticsResult.countsAsAnomalousFailOpen(event.result, reason);
     }
 
     private static void upsertEventAggregate(
@@ -593,7 +644,7 @@ public final class ResidencyDiagnosticsDb extends SQLiteOpenHelper
         values.put("raw_hit_count", event.rawHitCount);
         values.put("event_count", 1L);
         values.put("blocked_count", DiagnosticsValues.isBlocked(event.result) ? 1L : 0L);
-        values.put("fail_open_count", DiagnosticsValues.isFailOpen(event.result) ? 1L : 0L);
+        values.put("fail_open_count", isAnomalousFailOpen(event) ? 1L : 0L);
         values.put("identity_resolved_count", event.identityResolved ? 1L : 0L);
         values.put("latency_micros_total", event.latencyMicros);
         values.put("latency_micros_max", event.latencyMicros);
@@ -615,7 +666,7 @@ public final class ResidencyDiagnosticsDb extends SQLiteOpenHelper
                 new Object[] {
                         event.rawHitCount,
                         DiagnosticsValues.isBlocked(event.result) ? 1 : 0,
-                        DiagnosticsValues.isFailOpen(event.result) ? 1 : 0,
+                        isAnomalousFailOpen(event) ? 1 : 0,
                         event.identityResolved ? 1 : 0,
                         event.latencyMicros,
                         event.latencyMicros,
@@ -1102,7 +1153,7 @@ public final class ResidencyDiagnosticsDb extends SQLiteOpenHelper
         return NormalizedDiagnosticsEvent.builder()
                 .id(cursor.getLong(0))
                 .eventToken(cursor.getString(1))
-                .timestampMillis(cursor.getLong(2))
+                .storedTimestampMillis(cursor.getLong(2))
                 .bootId(cursor.getString(3))
                 .processId(cursor.getString(4))
                 .featureId(cursor.getString(5))
@@ -1603,6 +1654,8 @@ public final class ResidencyDiagnosticsDb extends SQLiteOpenHelper
                 + TABLE_AGGREGATES + "(last_at DESC)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_raw_last ON "
                 + TABLE_RAW + "(last_hit_at DESC)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_raw_lookup ON "
+                + TABLE_RAW + "(process_id,feature_id,hook_target_id,bucket_start,last_hit_at DESC)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_hook_states_updated ON "
                 + TABLE_HOOK_STATES + "(updated_at DESC)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_batch_cursors_updated ON "

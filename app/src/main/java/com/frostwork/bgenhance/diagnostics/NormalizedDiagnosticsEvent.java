@@ -27,8 +27,10 @@ public final class NormalizedDiagnosticsEvent {
 
     private NormalizedDiagnosticsEvent(Builder builder) {
         id = Math.max(0L, builder.id);
-        timestampMillis = DiagnosticsValues.timestamp(
-                builder.timestampMillis, System.currentTimeMillis());
+        timestampMillis = builder.preserveStoredTimestamp
+                ? Math.max(1L, builder.timestampMillis)
+                : DiagnosticsValues.timestamp(
+                        builder.timestampMillis, System.currentTimeMillis());
         bootId = DiagnosticsValues.id(builder.bootId);
         processId = DiagnosticsValues.id(builder.processId);
         featureId = DiagnosticsValues.id(builder.featureId);
@@ -93,6 +95,7 @@ public final class NormalizedDiagnosticsEvent {
     public static final class Builder {
         private long id;
         private long timestampMillis;
+        private boolean preserveStoredTimestamp;
         private String bootId = "";
         private String processId = "";
         private String featureId = "";
@@ -115,7 +118,16 @@ public final class NormalizedDiagnosticsEvent {
         private String eventToken = "";
 
         public Builder id(long value) { id = value; return this; }
-        public Builder timestampMillis(long value) { timestampMillis = value; return this; }
+        public Builder timestampMillis(long value) {
+            timestampMillis = value;
+            preserveStoredTimestamp = false;
+            return this;
+        }
+        Builder storedTimestampMillis(long value) {
+            timestampMillis = value;
+            preserveStoredTimestamp = true;
+            return this;
+        }
         public Builder bootId(String value) { bootId = value; return this; }
         public Builder processId(String value) { processId = value; return this; }
         public Builder featureId(String value) { featureId = value; return this; }

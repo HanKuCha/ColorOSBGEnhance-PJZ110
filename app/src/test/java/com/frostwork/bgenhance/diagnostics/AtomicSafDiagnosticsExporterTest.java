@@ -294,6 +294,22 @@ public final class AtomicSafDiagnosticsExporterTest {
                 store.operations.toString());
     }
 
+    @Test
+    public void unsupportedRenameFlagDeletesBeforeWritingSensitivePayload() {
+        FakeStore store = new FakeStore();
+        store.renameSupported = false;
+
+        AtomicSafDiagnosticsExporter.Result result =
+                AtomicSafDiagnosticsExporter.export(
+                        store, DESTINATION, PARTIAL_NAME, REPORT);
+
+        assertFalse(result.successful());
+        assertEquals("rename_unsupported", result.errorCode);
+        assertTrue(result.incompleteDocumentDeleted);
+        assertFalse(store.opened);
+        assertNull(store.payload);
+    }
+
     private static void assertStageFailure(String expectedCode, FailureStage stage) {
         FakeStore store = new FakeStore();
         store.failureStage = stage;
@@ -319,6 +335,7 @@ public final class AtomicSafDiagnosticsExporterTest {
         boolean deleted;
         boolean opened;
         boolean renameFails;
+        boolean renameSupported = true;
         FailureStage failureStage = FailureStage.NONE;
         String displayName = PARTIAL_NAME;
         String committedDisplayName = FINAL_NAME;
@@ -330,6 +347,11 @@ public final class AtomicSafDiagnosticsExporterTest {
         public String displayName(Uri document) {
             append("name");
             return displayName;
+        }
+
+        @Override
+        public boolean supportsRename(Uri document) {
+            return renameSupported;
         }
 
         @Override

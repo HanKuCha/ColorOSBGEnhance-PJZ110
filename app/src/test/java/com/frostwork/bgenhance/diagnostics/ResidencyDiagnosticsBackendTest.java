@@ -1148,6 +1148,37 @@ public final class ResidencyDiagnosticsBackendTest {
         assertSame(close, backend.closeAsync());
     }
 
+    @Test
+    public void redactedExportPreservesIdentityReadyNotApplicableAndEmptyFeatureId()
+            throws Exception {
+        FakeStorage storage = new FakeStorage();
+        storage.hookStates.add(DiagnosticsHookState.builder()
+                .processId(BridgeContract.PROCESS_SYSTEM_SERVER)
+                .featureId("")
+                .hookTargetId(DiagnosticsTargetIds.RUNTIME_IDENTITY)
+                .installStatus("IDENTITY_READY")
+                .bootId("boot")
+                .updatedAt(1L)
+                .build());
+        storage.hookStates.add(DiagnosticsHookState.builder()
+                .processId(BridgeContract.PROCESS_SYSTEM_SERVER)
+                .featureId(FeatureIds.ATHENA_AI_BATTERY_CLEAR)
+                .hookTargetId(HookTargetIds.ATHENA_AI_BATTERY_CLEAR)
+                .installStatus(HookTargetIds.STATUS_NOT_APPLICABLE_ROM_ABSENT)
+                .bootId("boot")
+                .updatedAt(2L)
+                .build());
+        ResidencyDiagnosticsBackend backend = backend(storage, policy(8, 2, 60_000L));
+
+        DiagnosticsQuery.ExportSnapshot snapshot = backend.exportAsync(
+                DiagnosticsQuery.ExportOptions.redactedDefaults(),
+                Collections.singletonList(FeatureIds.HANS)).get(5, TimeUnit.SECONDS);
+
+        assertEquals("IDENTITY_READY", snapshot.hookStates.get(0).installStatus);
+        assertEquals("", snapshot.hookStates.get(0).featureId);
+        assertEquals("NOT_APPLICABLE", snapshot.hookStates.get(1).installStatus);
+    }
+
     private static void addExpectedCurrentBootRows(FakeStorage storage) {
         for (String target : HookTargetIds.all()) {
             storage.hookStates.add(DiagnosticsHookState.builder()

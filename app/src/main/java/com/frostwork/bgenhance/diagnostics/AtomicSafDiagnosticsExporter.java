@@ -65,6 +65,7 @@ public final class AtomicSafDiagnosticsExporter {
 
         String failure = "write_failed";
         boolean fsyncApplied = false;
+        boolean interruptedDuringExport = false;
         try {
             checkInterrupted();
             failure = "destination_name_unavailable";
@@ -72,6 +73,10 @@ public final class AtomicSafDiagnosticsExporter {
             if (!expectedDisplayName.equals(actualDisplayName)) {
                 failure = "destination_name_changed";
                 throw new IllegalStateException("destination name changed");
+            }
+            if (!store.supportsRename(destinationUri)) {
+                failure = "rename_unsupported";
+                throw new IllegalStateException("destination does not support rename");
             }
             failure = "open_failed";
             try (WriteSession session = store.openForRewrite(destinationUri)) {
@@ -108,13 +113,17 @@ public final class AtomicSafDiagnosticsExporter {
             }
             return Result.succeeded(committed, fsyncApplied);
         } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
+            interruptedDuringExport = true;
             failure = "export_interrupted";
         } catch (Throwable ignored) {
             // The stage-specific error code is sufficient for the user-facing flow.
         }
 
-        return Result.failed(failure, deleteQuietly(store, destinationUri));
+        boolean cleaned = deleteQuietly(store, destinationUri);
+        if (interruptedDuringExport) {
+            Thread.currentThread().interrupt();
+        }
+        return Result.failed(failure, cleaned);
     }
 
     private static boolean deleteQuietly(DocumentStore store, Uri destinationUri) {
@@ -123,6 +132,11 @@ public final class AtomicSafDiagnosticsExporter {
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    private static boolean isPartialName(String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(PARTIAL_SUFFIX) || lower.endsWith(PICKER_PARTIAL_SUFFIX);
     }
 
     private static void checkInterrupted() throws InterruptedException {
@@ -160,6 +174,7 @@ public final class AtomicSafDiagnosticsExporter {
 
     interface DocumentStore {
         String displayName(Uri document) throws Exception;
+        default boolean supportsRename(Uri document) throws Exception { return true; }
         WriteSession openForRewrite(Uri document) throws Exception;
         Digest readDigest(Uri document) throws Exception;
         Uri rename(Uri document, String displayName) throws Exception;
@@ -219,8 +234,26 @@ public final class AtomicSafDiagnosticsExporter {
         }
 
         @Override
+        public boolean supportsRename(Uri document) {
+            try (Cursor cursor = resolver.query(
+                    document,
+                    new String[] { DocumentsContract.Document.COLUMN_FLAGS },
+                    null,
+                    null,
+                    null)) {
+                if (cursor == null || !cursor.moveToFirst() || cursor.isNull(0)) {
+                    return true;
+                }
+                int flags = cursor.getInt(0);
+                return (flags & DocumentsContract.Document.FLAG_SUPPORTS_RENAME) != 0;
+            } catch (Throwable ignored) {
+                return true;
+            }
+        }
+
+        @Override
         public WriteSession openForRewrite(Uri document) throws Exception {
-            ParcelFileDescriptor descriptor = resolver.openFileDescriptor(document, "rwt");
+            ParcelFileDescriptor descriptor = resolver.openFileDescriptor(document, "wt");
             if (descriptor == null) throw new IllegalStateException("document unavailable");
             return new AndroidWriteSession(descriptor);
         }
@@ -247,12 +280,36 @@ public final class AtomicSafDiagnosticsExporter {
 
         @Override
         public Uri rename(Uri document, String displayName) throws Exception {
-            return DocumentsContract.renameDocument(resolver, document, displayName);
+            Uri committed = DocumentsContract.renameDocument(resolver, document, displayName);
+            if (committed == null) return null;
+            try {
+                String actualName = displayName(committed);
+                if (actualName != null && isPartialName(actualName)) {
+                    delete(committed);
+                    return null;
+                }
+            } catch (Throwable ignored) {
+                // Best-effort post-rename suffix check when provider supports display-name query.
+            }
+            return committed;
         }
 
         @Override
         public boolean delete(Uri document) throws Exception {
-            return DocumentsContract.deleteDocument(resolver, document);
+            boolean deleted = false;
+            try {
+                deleted = DocumentsContract.deleteDocument(resolver, document);
+            } catch (Throwable ignored) {
+                deleted = false;
+            }
+            if (!deleted) {
+                try (WriteSession session = openForRewrite(document)) {
+                    if (session != null) session.flush();
+                } catch (Throwable ignored) {
+                    // Best-effort wipe of sensitive content when provider rejects delete.
+                }
+            }
+            return deleted;
         }
     }
 

@@ -12,7 +12,7 @@ public final class DiagnosticsRetentionPolicy {
 
     public static final long DEFAULT_RETENTION_MILLIS = 14L * DiagnosticsValues.DAY_MILLIS;
     public static final int DEFAULT_RECENT_EVENT_LIMIT = 4_096;
-    public static final int DEFAULT_AGGREGATE_ROW_LIMIT = 8_192;
+    public static final int DEFAULT_AGGREGATE_ROW_LIMIT = 32_768;
     public static final int DEFAULT_RAW_AGGREGATE_ROW_LIMIT = 2_048;
     public static final int DEFAULT_HOOK_STATE_LIMIT = 256;
     public static final int DEFAULT_FEATURE_TOTAL_LIMIT = 256;

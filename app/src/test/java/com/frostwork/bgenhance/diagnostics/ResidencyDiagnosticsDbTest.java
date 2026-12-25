@@ -1203,6 +1203,43 @@ public final class ResidencyDiagnosticsDbTest {
         assertEquals(now + 10L, current.updatedAt);
     }
 
+    @Test
+    public void storedFutureTimestampsSurviveClockRollbackPaginationWithoutClamping() {
+        database = open(policy(20, 20, 20, 60_000L));
+        long farFuture = System.currentTimeMillis() + 3_600_000L;
+        SQLiteDatabase writable = database.getWritableDatabase();
+        for (int i = 0; i < 3; i++) {
+            ContentValues row = new ContentValues();
+            row.put("event_token", "future-" + i);
+            row.put("observed_at", farFuture + i * 1_000L);
+            row.put("boot_id", "42");
+            row.put("process_id", "system_server");
+            row.put("feature_id", "freeze");
+            row.put("hook_target_id", "freeze_target");
+            row.put("behavior", "FREEZE");
+            row.put("source", "NORMAL");
+            row.put("package_name", "com.example.clock");
+            row.put("uid", 10_100);
+            row.put("decision", "POLICY_BLOCKS_FREEZE");
+            row.put("result", "blocked");
+            writable.insertOrThrow(ResidencyDiagnosticsDb.TABLE_EVENTS, null, row);
+        }
+
+        DiagnosticsQuery.EventPage first = database.queryEvents(
+                DiagnosticsQuery.EventFilter.builder().limit(2).build());
+        assertEquals(2, first.items.size());
+        assertEquals(farFuture + 2_000L, first.items.get(0).timestampMillis);
+        assertEquals(farFuture + 1_000L, first.items.get(1).timestampMillis);
+
+        DiagnosticsQuery.EventPage second = database.queryEvents(
+                DiagnosticsQuery.EventFilter.builder()
+                        .limit(2)
+                        .before(first.nextCursor)
+                        .build());
+        assertEquals(1, second.items.size());
+        assertEquals(farFuture, second.items.get(0).timestampMillis);
+    }
+
     private ResidencyDiagnosticsDb open(DiagnosticsRetentionPolicy policy) {
         return open(policy, "42");
     }
