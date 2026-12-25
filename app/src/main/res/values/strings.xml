@@ -10,7 +10,7 @@
     <string name="status_checking">正在检查运行状态</string>
     <string name="status_unavailable">暂时无法读取运行状态</string>
     <string name="status_partial_summary">部分保护功能暂不可用，可在运行诊断中查看详情</string>
-    <string name="status_inactive_summary">请在 LSPosed 中启用本模块，勾选“系统框架（android）”和“系统后台管理服务（Athena）”，然后重启手机</string>
+    <string name="status_inactive_summary">请在 LSPosed 中启用本模块，勾选“系统框架（android）”，然后重启手机</string>
     <string name="status_checking_summary">正在读取本次开机的模块和功能加载状态</string>
     <string name="status_unavailable_summary">当前无法确认模块是否正常运行，请稍后重试</string>
     <string name="master_title">启用后台保护</string>

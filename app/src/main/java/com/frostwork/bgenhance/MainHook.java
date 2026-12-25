@@ -1,6 +1,5 @@
 package com.frostwork.bgenhance;
 
-import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import androidx.annotation.NonNull;
 import com.frostwork.bgenhance.hooks.AlarmWakeHook;
@@ -22,7 +21,9 @@ import com.frostwork.bgenhance.hooks.athena.AthenaTerminalGate;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Executable;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Collections;
@@ -32,24 +33,30 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Modern libxposed API 102 entry point with hot-reload lifecycle support. */
+/** Modern libxposed API 102 entry point with dual-ClassLoader system_server hot-reload support. */
 public final class MainHook extends XposedModule {
     private static final String SYSTEM_PACKAGE = "android";
     private static final String SYSTEM_PROCESS = "system_server";
     private static final String ATHENA_PACKAGE = "com.oplus.athena";
     static final String STATE_TARGET_CLASS_LOADER = "target_class_loader";
+    static final String STATE_ATHENA_CLASS_LOADER = "athena_class_loader";
     static final String STATE_ATHENA_SOURCE_DIR = "athena_source_dir";
     static final String STATE_ATHENA_SPLIT_DIRS = "athena_split_dirs";
     static final String STATE_ATHENA_DATA_DIR = "athena_data_dir";
     static final String STATE_ATHENA_PROFILE_JSON = "athena_profile_json";
+    static final String ATHENA_LOADER_WATCHER_TARGET_ID = "athena_loader_watcher";
     private static final long HOT_RELOAD_SHUTDOWN_TIMEOUT_MS = 1_500L;
 
     private volatile String processName = "";
     private volatile boolean systemServer;
-    private volatile ClassLoader targetClassLoader;
+    private volatile ClassLoader systemClassLoader;
+    private volatile ClassLoader athenaClassLoader;
     private volatile AthenaSourceContext athenaSourceContext;
     private volatile AthenaTerminalGate athenaGate;
+    private volatile XposedInterface.HookHandle athenaWatcherHandle;
     private volatile boolean targetBootstrapped;
+    private final Object athenaInstallLock = new Object();
+    private final AtomicBoolean athenaBootstrapping = new AtomicBoolean();
     private final AtomicBoolean retiring = new AtomicBoolean();
 
     @Override
@@ -60,35 +67,34 @@ public final class MainHook extends XposedModule {
             detachIfSupported();
             return;
         }
-        initializeProcessRuntime(systemServer, processName, false, 0);
+        initializeProcessRuntime(processName, false, 0);
     }
 
     @Override
     public void onSystemServerStarting(
             @NonNull XposedModuleInterface.SystemServerStartingParam param) {
-        if (!systemServer) return;
+        if (!systemServer || retiring.get()) return;
         ClassLoader loader = param.getClassLoader();
-        targetClassLoader = loader;
-        targetBootstrapped = true;
-        installTargetHooks(true, SYSTEM_PACKAGE, SYSTEM_PROCESS, loader, false);
+        systemClassLoader = loader;
+        if (installSystemServerHooks(loader, false)) {
+            targetBootstrapped = true;
+        }
+        attachAthenaInSystemServer(loader, null, null, null, false);
     }
 
     @Override
     public void onPackageReady(@NonNull XposedModuleInterface.PackageReadyParam param) {
-        if (systemServer
-                || !ATHENA_PACKAGE.equals(processName)
-                || !ATHENA_PACKAGE.equals(param.getPackageName())) return;
+        if (!systemServer || retiring.get()) return;
+        if (!ATHENA_PACKAGE.equals(param.getPackageName())) return;
         ClassLoader loader = param.getClassLoader();
-        targetClassLoader = loader;
-        athenaSourceContext = AthenaSourceContext.fromApplicationInfo(
+        AthenaSourceContext source = AthenaSourceContext.fromApplicationInfo(
                 param.getApplicationInfo(), null);
-        targetBootstrapped = true;
-        installTargetHooks(false, param.getPackageName(), processName, loader, false);
+        installAthenaInSystemServer(loader, source, false);
     }
 
     @Override
     public boolean onHotReloading(@NonNull XposedModuleInterface.HotReloadingParam param) {
-        ClassLoader loader = targetClassLoader;
+        ClassLoader loader = systemClassLoader;
         if (!isManagedProcess(systemServer, processName)
                 || !targetBootstrapped
                 || loader == null) {
@@ -103,6 +109,7 @@ public final class MainHook extends XposedModule {
 
         ModuleLog.i("hot reloading process=" + processName
                 + " systemServer=" + systemServer
+                + " athenaLoaded=" + (athenaClassLoader != null)
                 + " handles=" + HookUtils.installedHookCount());
 
         // Trigger teardown across every hook and runtime before waiting so worker threads stop
@@ -118,6 +125,7 @@ public final class MainHook extends XposedModule {
         }
 
         // Preserve installed HookHandles so onHotReloaded can replace them atomically.
+        athenaWatcherHandle = null;
         HookUtils.shutdown();
         ModuleLog.initialize(null);
         return true;
@@ -134,9 +142,9 @@ public final class MainHook extends XposedModule {
             return;
         }
 
-        initializeProcessRuntime(systemServer, processName, true, oldHandles.size());
-        ClassLoader loader = resolveHotReloadClassLoader(
-                param.getSavedInstanceState(), oldHandles, systemServer, processName);
+        initializeProcessRuntime(processName, true, oldHandles.size());
+        ClassLoader loader = resolveHotReloadSystemClassLoader(
+                param.getSavedInstanceState(), oldHandles);
         if (loader == null) {
             unhookAll(oldHandles);
             IllegalStateException error = new IllegalStateException(
@@ -146,20 +154,19 @@ public final class MainHook extends XposedModule {
             throw error;
         }
 
-        targetClassLoader = loader;
-        if (!systemServer && ATHENA_PACKAGE.equals(processName)) {
-            athenaSourceContext = resolveHotReloadAthenaSourceContext(
-                    param.getSavedInstanceState(), processName);
-        } else {
-            athenaSourceContext = null;
-        }
-        targetBootstrapped = true;
+        systemClassLoader = loader;
+        ClassLoader savedAthenaLoader = resolveHotReloadAthenaClassLoader(
+                param.getSavedInstanceState(), oldHandles);
+        AthenaSourceContext savedAthenaSource = resolveHotReloadAthenaSourceContext(
+                param.getSavedInstanceState());
 
         HookUtils.HotReloadSession session = HookUtils.beginHotReload(oldHandles);
         try {
-            String packageName = systemServer ? SYSTEM_PACKAGE : ATHENA_PACKAGE;
-            String reportedProcess = systemServer ? SYSTEM_PROCESS : processName;
-            installTargetHooks(systemServer, packageName, reportedProcess, loader, true);
+            installSystemServerHooks(loader, true);
+            targetBootstrapped = true;
+            attachAthenaInSystemServer(
+                    loader, savedAthenaLoader, savedAthenaSource, param.getSavedInstanceState(),
+                    false);
         } finally {
             int staleUnhooked = session.finish();
             if (staleUnhooked > 0) {
@@ -169,59 +176,147 @@ public final class MainHook extends XposedModule {
     }
 
     private void initializeProcessRuntime(
-            boolean isSystemServer,
             String targetProcessName,
             boolean hotReloaded,
             int oldHandleCount) {
         ModuleLog.initialize(this);
         HookUtils.initialize(this);
-        String packageName = isSystemServer ? SYSTEM_PACKAGE : ATHENA_PACKAGE;
-        HookConfig.initialize(this, packageName, targetProcessName);
+        HookConfig.initialize(this, SYSTEM_PACKAGE, targetProcessName);
         HookDiagnostics.reportProcess("ENTRY_LOADED", null);
         if (hotReloaded) {
             ModuleLog.i("modern module hot reloaded process=" + targetProcessName
-                    + " systemServer=" + isSystemServer
+                    + " systemServer=true"
                     + " api=" + getApiVersion()
                     + " oldHandles=" + oldHandleCount);
         } else {
             ModuleLog.i("modern module loaded process=" + targetProcessName
-                    + " systemServer=" + isSystemServer
+                    + " systemServer=true"
                     + " api=" + getApiVersion());
         }
     }
 
-    private void installTargetHooks(
-            boolean isSystemServer,
-            String packageName,
-            String reportedProcessName,
-            ClassLoader loader,
-            boolean rethrowOnFailure) {
-        HookConfig.setProcess(packageName, reportedProcessName);
+    private boolean installSystemServerHooks(ClassLoader loader, boolean rethrowOnFailure) {
+        HookConfig.setProcess(SYSTEM_PACKAGE, SYSTEM_PROCESS);
         try {
-            List<FeatureHook> hooks;
-            if (isSystemServer) {
-                athenaGate = null;
-                hooks = systemServerHooks();
-            } else {
-                AthenaTerminalGate gate = new AthenaTerminalGate(athenaSourceContext);
-                athenaGate = gate;
-                hooks = gate.targetHooks();
-            }
-            ModuleLog.i(isSystemServer
-                    ? "installing system_server hooks"
-                    : "installing Athena hooks process=" + reportedProcessName);
-            for (FeatureHook hook : hooks) {
+            ModuleLog.i("installing system_server hooks");
+            for (FeatureHook hook : systemServerHooks()) {
                 FeatureRegistry.install(hook, loader);
             }
             HookConfig.ensureDiagnosticsContext();
             HookDiagnostics.reportProcess(
                     ModuleRuntimeStatus.featuresInstalled(BuildConfig.VERSION_CODE), null);
+            return true;
         } catch (Throwable t) {
             HookDiagnostics.reportProcess("BOOTSTRAP_FAILED", t);
-            ModuleLog.e(isSystemServer
-                    ? "system_server bootstrap failed"
-                    : "Athena bootstrap failed", t);
+            ModuleLog.e("system_server bootstrap failed", t);
             if (rethrowOnFailure) rethrow(t);
+            return false;
+        }
+    }
+
+    private void attachAthenaInSystemServer(
+            ClassLoader frameworkLoader,
+            ClassLoader savedAthenaLoader,
+            AthenaSourceContext savedAthenaSource,
+            Object savedState,
+            boolean rethrowOnFailure) {
+        if (retiring.get()) return;
+        ClassLoader resolvedLoader = savedAthenaLoader;
+        AthenaSourceContext resolvedSource = savedAthenaSource;
+
+        LoadedAthenaInfo probed = null;
+        if (resolvedLoader == null || resolvedSource == null) {
+            probed = probeLoadedAthenaInSystemServer();
+        }
+        if (resolvedLoader == null && probed != null) {
+            resolvedLoader = probed.classLoader;
+        }
+        if (resolvedSource == null && probed != null && probed.applicationInfo != null) {
+            resolvedSource = AthenaSourceContext.fromApplicationInfo(
+                    probed.applicationInfo, savedProfileJsonFromState(savedState));
+        }
+
+        if (resolvedLoader != null) {
+            installAthenaInSystemServer(resolvedLoader, resolvedSource, rethrowOnFailure);
+            return;
+        }
+        installAthenaLoaderWatcher(frameworkLoader);
+    }
+
+    private void installAthenaInSystemServer(
+            ClassLoader loader,
+            AthenaSourceContext sourceContext,
+            boolean rethrowOnFailure) {
+        if (loader == null || retiring.get()) return;
+        synchronized (athenaInstallLock) {
+            if (retiring.get()) return;
+            if (athenaGate != null && athenaClassLoader == loader) {
+                clearAthenaWatcher();
+                return;
+            }
+            if (!athenaBootstrapping.compareAndSet(false, true)) return;
+            try {
+                athenaClassLoader = loader;
+                athenaSourceContext = sourceContext;
+                AthenaTerminalGate gate = new AthenaTerminalGate(sourceContext);
+                athenaGate = gate;
+                ModuleLog.i("installing Athena hooks inside system_server");
+                for (FeatureHook hook : gate.targetHooks()) {
+                    FeatureRegistry.install(hook, loader);
+                }
+                clearAthenaWatcher();
+                HookConfig.ensureDiagnosticsContext();
+                HookDiagnostics.reportProcess(
+                        ModuleRuntimeStatus.featuresInstalled(BuildConfig.VERSION_CODE), null);
+            } catch (Throwable t) {
+                HookDiagnostics.reportProcess("BOOTSTRAP_FAILED", t);
+                ModuleLog.e("Athena in-system_server bootstrap failed", t);
+                if (rethrowOnFailure) rethrow(t);
+            } finally {
+                athenaBootstrapping.set(false);
+            }
+        }
+    }
+
+    private void installAthenaLoaderWatcher(ClassLoader frameworkLoader) {
+        synchronized (athenaInstallLock) {
+            if (retiring.get() || athenaGate != null || athenaWatcherHandle != null) return;
+            try {
+                Class<?> loadedApkClass = Class.forName(
+                        "android.app.LoadedApk", false, frameworkLoader);
+                Method getClassLoader = loadedApkClass.getDeclaredMethod("getClassLoader");
+                athenaWatcherHandle = HookUtils.hookMethodTracked(
+                        ATHENA_LOADER_WATCHER_TARGET_ID,
+                        getClassLoader,
+                        this::interceptLoadedApkGetClassLoader);
+                ModuleLog.i("installed one-shot Athena LoadedApk watcher inside system_server");
+            } catch (Throwable t) {
+                ModuleLog.w("Athena LoadedApk watcher unavailable: " + t);
+            }
+        }
+    }
+
+    private Object interceptLoadedApkGetClassLoader(XposedInterface.Chain chain)
+            throws Throwable {
+        Object result = chain.proceed();
+        if (retiring.get() || athenaGate != null || athenaBootstrapping.get()) return result;
+        if (!(result instanceof ClassLoader)) return result;
+        Object loadedApk = chain.getThisObject();
+        if (loadedApk == null) return result;
+        if (!ATHENA_PACKAGE.equals(readLoadedApkPackageName(loadedApk))) return result;
+        ApplicationInfo appInfo = readLoadedApkApplicationInfo(loadedApk);
+        installAthenaInSystemServer(
+                (ClassLoader) result,
+                AthenaSourceContext.fromApplicationInfo(appInfo, null),
+                false);
+        return result;
+    }
+
+    private void clearAthenaWatcher() {
+        XposedInterface.HookHandle handle = athenaWatcherHandle;
+        athenaWatcherHandle = null;
+        if (handle != null) {
+            HookUtils.unhookTrackedHandle(handle);
         }
     }
 
@@ -230,13 +325,17 @@ public final class MainHook extends XposedModule {
         HashMap<String, Object> athenaMetadata = buildAthenaSavedMetadata();
         HashMap<String, Object> state = new HashMap<>(athenaMetadata.size() + 2);
         state.put(STATE_TARGET_CLASS_LOADER, loader);
+        ClassLoader athenaLoader = athenaClassLoader;
+        if (athenaLoader != null) {
+            state.put(STATE_ATHENA_CLASS_LOADER, athenaLoader);
+        }
         state.putAll(athenaMetadata);
         try {
             param.setSavedInstanceState(state);
             return true;
         } catch (IllegalArgumentException rejected) {
-            if (HookUtils.installedHookCount() > 0 || !systemServer) {
-                ModuleLog.w("savedInstanceState rejected target ClassLoader; "
+            if (HookUtils.installedHookCount() > 0) {
+                ModuleLog.w("savedInstanceState rejected ClassLoader; "
                         + "falling back to hook handle recovery: " + rejected);
                 try {
                     param.setSavedInstanceState(
@@ -255,7 +354,6 @@ public final class MainHook extends XposedModule {
 
     private HashMap<String, Object> buildAthenaSavedMetadata() {
         HashMap<String, Object> out = new HashMap<>(4);
-        if (systemServer || !ATHENA_PACKAGE.equals(processName)) return out;
         AthenaSourceContext source = athenaSourceContext;
         if (source != null) {
             String sourceDir = source.sourceDirOrNull();
@@ -283,42 +381,44 @@ public final class MainHook extends XposedModule {
     }
 
     private static boolean isManagedProcess(boolean isSystemServer, String targetProcessName) {
-        return isSystemServer || ATHENA_PACKAGE.equals(targetProcessName);
+        return isSystemServer;
     }
 
-    static ClassLoader resolveHotReloadClassLoader(
+    static ClassLoader resolveHotReloadSystemClassLoader(
             Object savedState,
-            List<XposedInterface.HookHandle> oldHandles,
-            boolean isSystemServer,
-            String targetProcessName) {
-        ClassLoader fromState = classLoaderFromSavedState(savedState);
+            List<XposedInterface.HookHandle> oldHandles) {
+        ClassLoader fromState = classLoaderFromSavedState(savedState, STATE_TARGET_CLASS_LOADER);
         if (fromState != null) return fromState;
-
-        ClassLoader fromHandles = classLoaderFromHandles(oldHandles);
-        if (fromHandles != null) return fromHandles;
-
-        if (!isSystemServer && ATHENA_PACKAGE.equals(targetProcessName)) {
-            return resolveCurrentApplicationClassLoader(ATHENA_PACKAGE);
-        }
-        return null;
+        return classLoaderFromHandles(oldHandles, false);
     }
 
-    private static ClassLoader classLoaderFromSavedState(Object savedState) {
-        if (savedState instanceof ClassLoader) return (ClassLoader) savedState;
+    static ClassLoader resolveHotReloadAthenaClassLoader(
+            Object savedState,
+            List<XposedInterface.HookHandle> oldHandles) {
+        ClassLoader fromState = classLoaderFromSavedState(savedState, STATE_ATHENA_CLASS_LOADER);
+        if (fromState != null) return fromState;
+        return classLoaderFromHandles(oldHandles, true);
+    }
+
+    private static ClassLoader classLoaderFromSavedState(Object savedState, String key) {
+        if (STATE_TARGET_CLASS_LOADER.equals(key) && savedState instanceof ClassLoader) {
+            return (ClassLoader) savedState;
+        }
         if (savedState instanceof Map<?, ?>) {
-            Object value = ((Map<?, ?>) savedState).get(STATE_TARGET_CLASS_LOADER);
+            Object value = ((Map<?, ?>) savedState).get(key);
             if (value instanceof ClassLoader) return (ClassLoader) value;
         }
         return null;
     }
 
     private static ClassLoader classLoaderFromHandles(
-            List<XposedInterface.HookHandle> oldHandles) {
+            List<XposedInterface.HookHandle> oldHandles, boolean wantAthena) {
         if (oldHandles == null) return null;
         ClassLoader boot = Object.class.getClassLoader();
         ClassLoader fallback = null;
         for (XposedInterface.HookHandle handle : oldHandles) {
             if (handle == null) continue;
+            if (isAthenaHandle(handle) != wantAthena) continue;
             try {
                 Executable executable = handle.getExecutable();
                 if (executable == null) continue;
@@ -335,12 +435,24 @@ public final class MainHook extends XposedModule {
         return fallback;
     }
 
-    static AthenaSourceContext resolveHotReloadAthenaSourceContext(
-            Object savedState, String expectedPackage) {
+    static boolean isAthenaHandle(XposedInterface.HookHandle handle) {
+        if (handle == null) return false;
+        try {
+            String id = handle.getId();
+            if (id == null || id.isEmpty()) return false;
+            int sep = id.indexOf(':');
+            String targetId = sep > 0 ? id.substring(0, sep) : id;
+            return HookTargetIds.isAthenaTarget(targetId);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static AthenaSourceContext resolveHotReloadAthenaSourceContext(Object savedState) {
         String sourceDir = null;
         String[] splitDirs = null;
         String dataDir = null;
-        String profileJson = null;
+        String profileJson = savedProfileJsonFromState(savedState);
         if (savedState instanceof Map<?, ?>) {
             Map<?, ?> map = (Map<?, ?>) savedState;
             Object rawSource = map.get(STATE_ATHENA_SOURCE_DIR);
@@ -349,47 +461,107 @@ public final class MainHook extends XposedModule {
             if (rawSplits instanceof String[]) splitDirs = ((String[]) rawSplits).clone();
             Object rawData = map.get(STATE_ATHENA_DATA_DIR);
             if (rawData instanceof String) dataDir = (String) rawData;
-            Object rawJson = map.get(STATE_ATHENA_PROFILE_JSON);
-            if (rawJson instanceof String) profileJson = (String) rawJson;
         }
-        AthenaSourceContext fromState = AthenaSourceContext.fromPaths(
-                sourceDir, splitDirs, dataDir, profileJson);
-        if (fromState != null) return fromState;
-
-        ApplicationInfo appInfo = resolveCurrentApplicationInfo(expectedPackage);
-        return AthenaSourceContext.fromApplicationInfo(appInfo, profileJson);
+        return AthenaSourceContext.fromPaths(sourceDir, splitDirs, dataDir, profileJson);
     }
 
-    private static ClassLoader resolveCurrentApplicationClassLoader(String expectedPackage) {
+    private static String savedProfileJsonFromState(Object savedState) {
+        if (!(savedState instanceof Map<?, ?>)) return null;
+        Object rawJson = ((Map<?, ?>) savedState).get(STATE_ATHENA_PROFILE_JSON);
+        return rawJson instanceof String ? (String) rawJson : null;
+    }
+
+    private static LoadedAthenaInfo probeLoadedAthenaInSystemServer() {
         try {
-            Class<?> activityThread = Class.forName("android.app.ActivityThread");
-            Method currentApplication = activityThread.getDeclaredMethod("currentApplication");
-            currentApplication.setAccessible(true);
-            Object app = currentApplication.invoke(null);
-            if (app instanceof Context) {
-                Context context = (Context) app;
-                if (expectedPackage.equals(context.getPackageName())) {
-                    return context.getClassLoader();
-                }
+            Class<?> activityThreadClass = Class.forName("android.app.ActivityThread");
+            Method currentActivityThread =
+                    activityThreadClass.getDeclaredMethod("currentActivityThread");
+            currentActivityThread.setAccessible(true);
+            Object thread = currentActivityThread.invoke(null);
+            if (thread == null) return null;
+            Field packagesField = findField(activityThreadClass, "mPackages");
+            if (packagesField == null) return null;
+            Object rawMap = packagesField.get(thread);
+            if (!(rawMap instanceof Map<?, ?>)) return null;
+            Object ref = ((Map<?, ?>) rawMap).get(ATHENA_PACKAGE);
+            Object loadedApk = ref instanceof WeakReference<?>
+                    ? ((WeakReference<?>) ref).get()
+                    : ref;
+            if (loadedApk == null) return null;
+            ClassLoader loader = readLoadedApkExistingClassLoader(loadedApk);
+            if (loader == null) return null;
+            ApplicationInfo appInfo = readLoadedApkApplicationInfo(loadedApk);
+            return new LoadedAthenaInfo(loader, appInfo);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static ClassLoader readLoadedApkExistingClassLoader(Object loadedApk) {
+        try {
+            Field classLoaderField = findField(loadedApk.getClass(), "mClassLoader");
+            if (classLoaderField != null) {
+                Object value = classLoaderField.get(loadedApk);
+                if (value instanceof ClassLoader) return (ClassLoader) value;
             }
         } catch (Throwable ignored) {}
         return null;
     }
 
-    private static ApplicationInfo resolveCurrentApplicationInfo(String expectedPackage) {
+    private static String readLoadedApkPackageName(Object loadedApk) {
         try {
-            Class<?> activityThread = Class.forName("android.app.ActivityThread");
-            Method currentApplication = activityThread.getDeclaredMethod("currentApplication");
-            currentApplication.setAccessible(true);
-            Object app = currentApplication.invoke(null);
-            if (app instanceof Context) {
-                Context context = (Context) app;
-                if (expectedPackage.equals(context.getPackageName())) {
-                    return context.getApplicationInfo();
-                }
+            Field pkgField = findField(loadedApk.getClass(), "mPackageName");
+            if (pkgField != null) {
+                Object value = pkgField.get(loadedApk);
+                if (value instanceof String) return (String) value;
             }
-        } catch (Throwable ignored) {}
+            Method getter = loadedApk.getClass().getDeclaredMethod("getPackageName");
+            getter.setAccessible(true);
+            Object value = getter.invoke(loadedApk);
+            return value instanceof String ? (String) value : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static ApplicationInfo readLoadedApkApplicationInfo(Object loadedApk) {
+        try {
+            Field infoField = findField(loadedApk.getClass(), "mApplicationInfo");
+            if (infoField != null) {
+                Object value = infoField.get(loadedApk);
+                if (value instanceof ApplicationInfo) return (ApplicationInfo) value;
+            }
+            Method getter = loadedApk.getClass().getDeclaredMethod("getApplicationInfo");
+            getter.setAccessible(true);
+            Object value = getter.invoke(loadedApk);
+            return value instanceof ApplicationInfo ? (ApplicationInfo) value : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Field findField(Class<?> type, String name) {
+        Class<?> current = type;
+        while (current != null) {
+            try {
+                Field field = current.getDeclaredField(name);
+                field.setAccessible(true);
+                return field;
+            } catch (NoSuchFieldException ignored) {
+                current = current.getSuperclass();
+            }
+        }
         return null;
+    }
+
+    private static final class LoadedAthenaInfo {
+        final ClassLoader classLoader;
+        final ApplicationInfo applicationInfo;
+
+        LoadedAthenaInfo(ClassLoader classLoader, ApplicationInfo applicationInfo) {
+            this.classLoader = classLoader;
+            this.applicationInfo = applicationInfo;
+        }
     }
 
     private static boolean awaitShutdown(List<FeatureHook> retiredHooks, long timeoutMs) {

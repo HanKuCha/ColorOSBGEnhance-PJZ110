@@ -94,7 +94,7 @@ public final class FeatureApplyStatusTest {
 
     private static DiagnosticsHookState process(String status) {
         return DiagnosticsHookState.builder()
-                .processId(BridgeContract.PROCESS_ATHENA)
+                .processId(BridgeContract.PROCESS_SYSTEM_SERVER)
                 .hookTargetId(DiagnosticsTargetIds.RUNTIME_PROCESS)
                 .installStatus(status)
                 .bootId(BOOT)
@@ -103,7 +103,7 @@ public final class FeatureApplyStatusTest {
 
     private static DiagnosticsHookState config(int revision) {
         return DiagnosticsHookState.builder()
-                .processId(BridgeContract.PROCESS_ATHENA)
+                .processId(BridgeContract.PROCESS_SYSTEM_SERVER)
                 .hookTargetId(DiagnosticsTargetIds.RUNTIME_CONFIG)
                 .installStatus("CONFIG_READY")
                 .configRevision(revision)

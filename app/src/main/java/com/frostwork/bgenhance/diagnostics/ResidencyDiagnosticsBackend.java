@@ -969,6 +969,8 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
                     systemServerReported |= BridgeContract.PROCESS_SYSTEM_SERVER.equals(
                             state.processId);
                     athenaReported |= BridgeContract.PROCESS_ATHENA.equals(state.processId);
+                } else if (HookTargetIds.isAthenaTarget(state.hookTargetId)) {
+                    athenaReported = true;
                 }
             } else {
                 otherRows++;
@@ -979,7 +981,6 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
                 && hookStatus.errorCode.isEmpty()
                 && currentRows >= expectedRows
                 && systemServerReported
-                && athenaReported
                 && currentIdentities.containsAll(
                         EXPECTED_CURRENT_BOOT_STATE_IDENTITIES);
         return new DiagnosticsQuery.ExportBootStatus(
@@ -1003,16 +1004,15 @@ public final class ResidencyDiagnosticsBackend implements AutoCloseable {
             }
             identities.add(hookStateIdentity(processId, target));
         }
-        for (String processId : new String[] {
+        identities.add(hookStateIdentity(
                 BridgeContract.PROCESS_SYSTEM_SERVER,
-                BridgeContract.PROCESS_ATHENA }) {
-            identities.add(hookStateIdentity(
-                    processId, DiagnosticsTargetIds.RUNTIME_PROCESS));
-            identities.add(hookStateIdentity(
-                    processId, DiagnosticsTargetIds.RUNTIME_CONFIG));
-            identities.add(hookStateIdentity(
-                    processId, DiagnosticsTargetIds.RUNTIME_IDENTITY));
-        }
+                DiagnosticsTargetIds.RUNTIME_PROCESS));
+        identities.add(hookStateIdentity(
+                BridgeContract.PROCESS_SYSTEM_SERVER,
+                DiagnosticsTargetIds.RUNTIME_CONFIG));
+        identities.add(hookStateIdentity(
+                BridgeContract.PROCESS_SYSTEM_SERVER,
+                DiagnosticsTargetIds.RUNTIME_IDENTITY));
         return Collections.unmodifiableSet(identities);
     }
 

@@ -35,17 +35,13 @@ public final class HomeDiagnosticsStatusTest {
     }
 
     @Test
-    public void reportsActiveOnlyWhenBothProcessesAndPrimaryHooksAreReady() {
+    public void reportsActiveWhenSystemServerAndPrimaryHooksAreReady() {
         HomeDiagnosticsStatus status = HomeDiagnosticsStatus.evaluate(
                 Arrays.asList(
                         process(BridgeContract.PROCESS_SYSTEM_SERVER,
                                 currentStage(), CURRENT_BOOT),
-                        process(BridgeContract.PROCESS_ATHENA,
-                                currentStage(), CURRENT_BOOT),
                         config(BridgeContract.PROCESS_SYSTEM_SERVER, 8),
-                        config(BridgeContract.PROCESS_ATHENA, 8),
                         identity(BridgeContract.PROCESS_SYSTEM_SERVER, 8, 2),
-                        identity(BridgeContract.PROCESS_ATHENA, 8, 2),
                         hook(HookTargetIds.OGUARD_KILL, "INSTALLED:1"),
                         hook(HookTargetIds.OGUARD_FORCE_STOP, "INSTALLED:1"),
                         hook(HookTargetIds.ATHENA_PERIODIC, "INSTALLED:1"),
@@ -57,7 +53,6 @@ public final class HomeDiagnosticsStatusTest {
         assertEquals(HomeDiagnosticsStatus.Activation.ACTIVE, status.activation);
         assertEquals(3, status.installedPrimaryHooks);
         assertTrue(status.systemConfigSynced);
-        assertTrue(status.athenaConfigSynced);
     }
 
     @Test
@@ -140,7 +135,7 @@ public final class HomeDiagnosticsStatusTest {
                 Arrays.asList(
                         config(BridgeContract.PROCESS_SYSTEM_SERVER, 6),
                         DiagnosticsHookState.builder()
-                                .processId(BridgeContract.PROCESS_ATHENA)
+                                .processId(BridgeContract.PROCESS_SYSTEM_SERVER)
                                 .hookTargetId(DiagnosticsTargetIds.RUNTIME_CONFIG)
                                 .installStatus("CONFIG_ERROR")
                                 .configRevision(9)
@@ -151,8 +146,7 @@ public final class HomeDiagnosticsStatusTest {
                 BuildConfig.VERSION_CODE);
 
         assertFalse(status.systemConfigSynced);
-        assertFalse(status.athenaConfigSynced);
-        assertTrue(status.athenaConfigError);
+        assertTrue(status.systemConfigError);
         assertTrue(status.hasConfigError());
         assertEquals(R.string.effect_config_error, status.effectNotice(true, false, false));
     }
@@ -163,18 +157,14 @@ public final class HomeDiagnosticsStatusTest {
                 Arrays.asList(
                         process(BridgeContract.PROCESS_SYSTEM_SERVER,
                                 currentStage(), CURRENT_BOOT),
-                        process(BridgeContract.PROCESS_ATHENA,
-                                currentStage(), CURRENT_BOOT),
-                        config(BridgeContract.PROCESS_SYSTEM_SERVER, 8),
                         DiagnosticsHookState.builder()
-                                .processId(BridgeContract.PROCESS_ATHENA)
+                                .processId(BridgeContract.PROCESS_SYSTEM_SERVER)
                                 .hookTargetId(DiagnosticsTargetIds.RUNTIME_CONFIG)
                                 .installStatus("CONFIG_ERROR")
                                 .configRevision(8)
                                 .bootId(CURRENT_BOOT)
                                 .build(),
                         identity(BridgeContract.PROCESS_SYSTEM_SERVER, 8, 2),
-                        identity(BridgeContract.PROCESS_ATHENA, 8, 2),
                         hook(HookTargetIds.OGUARD_KILL, "INSTALLED"),
                         hook(HookTargetIds.OGUARD_FORCE_STOP, "INSTALLED"),
                         hook(HookTargetIds.ATHENA_PERIODIC, "INSTALLED")),

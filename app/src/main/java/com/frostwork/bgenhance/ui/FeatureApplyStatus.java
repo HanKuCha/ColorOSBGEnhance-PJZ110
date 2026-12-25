@@ -30,8 +30,7 @@ final class FeatureApplyStatus {
             return R.string.effect_runtime_unavailable;
         }
         if (localConfigError
-                || state.hasConfigError(BridgeContract.PROCESS_SYSTEM_SERVER)
-                || state.hasConfigError(BridgeContract.PROCESS_ATHENA)) {
+                || state.hasConfigError(BridgeContract.PROCESS_SYSTEM_SERVER)) {
             return R.string.effect_config_error;
         }
 

@@ -442,22 +442,24 @@ public final class DiagnosticsUiMapperTest {
 
     @Test
     public void identityRuntimeDistinguishesReadyPendingAndFailure() {
-        List<DiagnosticsHookState> states = Arrays.asList(
-                hookState(DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
-                        DiagnosticsTargetIds.RUNTIME_IDENTITY,
-                        "current_boot", "PENDING_IDENTITY_REBUILD", 1L),
-                hookState(DiagnosticsHookCatalog.PROCESS_ATHENA,
-                        DiagnosticsTargetIds.RUNTIME_IDENTITY,
-                        "current_boot", "FAILED_FAIL_OPEN_IDENTITY_REBUILD", 2L));
-
-        List<DiagnosticsUiMapper.HookTargetRow> rows = mapper.mapHookTargets(
-                DiagnosticsDataSource.HookStatePage.success(states), "current_boot");
+        List<DiagnosticsUiMapper.HookTargetRow> pendingRows = mapper.mapHookTargets(
+                DiagnosticsDataSource.HookStatePage.success(Collections.singletonList(
+                        hookState(DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
+                                DiagnosticsTargetIds.RUNTIME_IDENTITY,
+                                "current_boot", "PENDING_IDENTITY_REBUILD", 1L))),
+                "current_boot");
+        List<DiagnosticsUiMapper.HookTargetRow> failedRows = mapper.mapHookTargets(
+                DiagnosticsDataSource.HookStatePage.success(Collections.singletonList(
+                        hookState(DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
+                                DiagnosticsTargetIds.RUNTIME_IDENTITY,
+                                "current_boot", "FAILED_FAIL_OPEN_IDENTITY_REBUILD", 2L))),
+                "current_boot");
 
         assertEquals(DiagnosticsUiMapper.HookStatus.PENDING,
-                findHook(rows, DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
+                findHook(pendingRows, DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
                         DiagnosticsTargetIds.RUNTIME_IDENTITY).status);
         assertEquals(DiagnosticsUiMapper.HookStatus.FAILED,
-                findHook(rows, DiagnosticsHookCatalog.PROCESS_ATHENA,
+                findHook(failedRows, DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
                         DiagnosticsTargetIds.RUNTIME_IDENTITY).status);
     }
 
@@ -503,35 +505,30 @@ public final class DiagnosticsUiMapperTest {
     @Test
     public void configStatusRequiresTheCurrentLocalRevisionAndErrorsTakePriority() {
         DiagnosticsUiMapper revisionEightMapper = new DiagnosticsUiMapper(() -> 8);
-        List<DiagnosticsHookState> states = Arrays.asList(
-                configState(DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
-                        "CONFIG_READY", 7),
-                configState(DiagnosticsHookCatalog.PROCESS_ATHENA,
-                        "CONFIG_READY", 8));
-
-        List<DiagnosticsUiMapper.HookTargetRow> rows = revisionEightMapper.mapHookTargets(
-                DiagnosticsDataSource.HookStatePage.success(states), "current_boot");
-
-        assertEquals(DiagnosticsUiMapper.HookStatus.PENDING,
-                findHook(rows, DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
-                        DiagnosticsTargetIds.RUNTIME_CONFIG).status);
-        assertEquals(DiagnosticsUiMapper.HookStatus.READY,
-                findHook(rows, DiagnosticsHookCatalog.PROCESS_ATHENA,
-                        DiagnosticsTargetIds.RUNTIME_CONFIG).status);
-
-        rows = revisionEightMapper.mapHookTargets(
-                DiagnosticsDataSource.HookStatePage.success(Arrays.asList(
+        List<DiagnosticsUiMapper.HookTargetRow> pendingRows = revisionEightMapper.mapHookTargets(
+                DiagnosticsDataSource.HookStatePage.success(Collections.singletonList(
                         configState(DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
-                                "CONFIG_READY", 9),
-                        configState(DiagnosticsHookCatalog.PROCESS_ATHENA,
+                                "CONFIG_READY", 7))),
+                "current_boot");
+        List<DiagnosticsUiMapper.HookTargetRow> readyRows = revisionEightMapper.mapHookTargets(
+                DiagnosticsDataSource.HookStatePage.success(Collections.singletonList(
+                        configState(DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
+                                "CONFIG_READY", 8))),
+                "current_boot");
+        List<DiagnosticsUiMapper.HookTargetRow> failedRows = revisionEightMapper.mapHookTargets(
+                DiagnosticsDataSource.HookStatePage.success(Collections.singletonList(
+                        configState(DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
                                 "CONFIG_ERROR", 9))),
                 "current_boot");
 
+        assertEquals(DiagnosticsUiMapper.HookStatus.PENDING,
+                findHook(pendingRows, DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
+                        DiagnosticsTargetIds.RUNTIME_CONFIG).status);
         assertEquals(DiagnosticsUiMapper.HookStatus.READY,
-                findHook(rows, DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
+                findHook(readyRows, DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
                         DiagnosticsTargetIds.RUNTIME_CONFIG).status);
         assertEquals(DiagnosticsUiMapper.HookStatus.FAILED,
-                findHook(rows, DiagnosticsHookCatalog.PROCESS_ATHENA,
+                findHook(failedRows, DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
                         DiagnosticsTargetIds.RUNTIME_CONFIG).status);
     }
 

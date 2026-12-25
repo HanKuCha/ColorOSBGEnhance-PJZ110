@@ -79,15 +79,17 @@ public final class HookTargetIds {
         return RESIDENCY_REQUIRED;
     }
 
+    /** Returns true if the target hooks classes hosted inside Athena's APK ClassLoader. */
+    public static boolean isAthenaTarget(String hookTargetId) {
+        return ATHENA_PERIODIC.equals(hookTargetId)
+                || FAST_CLEAR_DISPATCH.equals(hookTargetId)
+                || TOURNAMENT.equals(hookTargetId)
+                || MEMORY_GUARD_DISPATCH.equals(hookTargetId);
+    }
+
     /** Process that owns the physical Hook target, or an empty value for an unknown target. */
     public static String expectedProcessId(String hookTargetId) {
         if (!ALL.contains(hookTargetId)) return "";
-        if (ATHENA_PERIODIC.equals(hookTargetId)
-                || FAST_CLEAR_DISPATCH.equals(hookTargetId)
-                || TOURNAMENT.equals(hookTargetId)
-                || MEMORY_GUARD_DISPATCH.equals(hookTargetId)) {
-            return BridgeContract.PROCESS_ATHENA;
-        }
         return BridgeContract.PROCESS_SYSTEM_SERVER;
     }
 }

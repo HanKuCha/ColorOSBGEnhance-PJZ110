@@ -33,43 +33,28 @@ public final class DiagnosticsHookCatalogTest {
 
         assertEquals(expected, actual);
         assertEquals(HookTargetIds.all().size(), DiagnosticsHookCatalog.physicalHooks().size());
-        assertEquals(6, DiagnosticsHookCatalog.runtimeRows().size());
-        assertEquals(HookTargetIds.all().size() + 6, DiagnosticsHookCatalog.all().size());
+        assertEquals(3, DiagnosticsHookCatalog.runtimeRows().size());
+        assertEquals(HookTargetIds.all().size() + 3, DiagnosticsHookCatalog.all().size());
     }
 
     @Test
     public void processOwnershipMatchesInstalledHookProcesses() {
-        Set<String> athenaTargets = new LinkedHashSet<>();
-        athenaTargets.add(HookTargetIds.ATHENA_PERIODIC);
-        athenaTargets.add(HookTargetIds.FAST_CLEAR_DISPATCH);
-        athenaTargets.add(HookTargetIds.TOURNAMENT);
-        athenaTargets.add(HookTargetIds.MEMORY_GUARD_DISPATCH);
-
         for (DiagnosticsHookCatalog.Entry entry : DiagnosticsHookCatalog.physicalHooks()) {
-            String expectedProcess = athenaTargets.contains(entry.hookTargetId)
-                    ? DiagnosticsHookCatalog.PROCESS_ATHENA
-                    : DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER;
-            assertEquals(expectedProcess, entry.expectedProcessId);
-            assertEquals(expectedProcess,
+            assertEquals(DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER, entry.expectedProcessId);
+            assertEquals(DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
                     HookTargetIds.expectedProcessId(entry.hookTargetId));
         }
         assertEquals("", HookTargetIds.expectedProcessId("unknown_target"));
     }
 
     @Test
-    public void runtimeRowsCoverProcessAndConfigForBothProcesses() {
+    public void runtimeRowsCoverProcessConfigAndIdentityForSystemServer() {
         Set<String> expected = new LinkedHashSet<>();
         expected.add(DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER
                 + ":" + DiagnosticsTargetIds.RUNTIME_PROCESS);
         expected.add(DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER
                 + ":" + DiagnosticsTargetIds.RUNTIME_CONFIG);
         expected.add(DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER
-                + ":" + DiagnosticsTargetIds.RUNTIME_IDENTITY);
-        expected.add(DiagnosticsHookCatalog.PROCESS_ATHENA
-                + ":" + DiagnosticsTargetIds.RUNTIME_PROCESS);
-        expected.add(DiagnosticsHookCatalog.PROCESS_ATHENA
-                + ":" + DiagnosticsTargetIds.RUNTIME_CONFIG);
-        expected.add(DiagnosticsHookCatalog.PROCESS_ATHENA
                 + ":" + DiagnosticsTargetIds.RUNTIME_IDENTITY);
 
         Set<String> actual = new LinkedHashSet<>();

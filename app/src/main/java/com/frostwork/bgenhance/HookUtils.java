@@ -170,6 +170,34 @@ public final class HookUtils {
         HANDLES.add(handle);
     }
 
+    /** Installs a single helper hook tracked in hot-reload sessions outside FeatureRegistry. */
+    static XposedInterface.HookHandle hookMethodTracked(
+            String targetId, Method method, XposedInterface.Hooker interceptor) {
+        XposedModule module = sModule;
+        if (module == null) throw new IllegalStateException("Xposed module not initialized");
+        boolean api102 = supportsHookId(module);
+        XposedInterface.HookHandle handle =
+                installMethodHook(module, targetId, method, interceptor, api102);
+        if (handle == null) {
+            throw new IllegalStateException("hook installer returned null handle");
+        }
+        trackHandle(handle);
+        return handle;
+    }
+
+    /** Unhooks and removes a previously tracked helper handle. */
+    static void unhookTrackedHandle(XposedInterface.HookHandle handle) {
+        if (handle == null) return;
+        try {
+            handle.unhook();
+        } catch (Throwable error) {
+            safeLogWarning("helper hook unhook failed handle=" + handleIdentity(handle)
+                    + ": " + error);
+        } finally {
+            HANDLES.remove(handle);
+        }
+    }
+
     static boolean rollbackTo(int checkpoint) {
         if (checkpoint < 0 || checkpoint > HANDLES.size()) {
             throw new IllegalArgumentException("invalid Hook checkpoint " + checkpoint);

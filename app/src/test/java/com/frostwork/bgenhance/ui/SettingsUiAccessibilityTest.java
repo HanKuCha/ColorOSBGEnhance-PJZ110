@@ -175,9 +175,8 @@ public final class SettingsUiAccessibilityTest {
                 context.getString(R.string.diagnostics_process_athena));
         assertEquals("其他后台管理清理",
                 context.getString(R.string.athena_other_title));
-        assertTrue(context.getString(R.string.status_inactive_summary).contains("Athena"));
-        assertTrue(context.getString(R.string.status_inactive_summary)
-                .contains("系统后台管理服务"));
+        assertTrue(context.getString(R.string.status_inactive_summary).contains("系统框架"));
+        assertTrue(context.getString(R.string.status_inactive_summary).contains("android"));
     }
 
     @Test

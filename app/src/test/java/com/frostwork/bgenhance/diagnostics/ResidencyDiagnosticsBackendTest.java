@@ -1033,7 +1033,7 @@ public final class ResidencyDiagnosticsBackendTest {
         FakeStorage storage = new FakeStorage();
         addExpectedCurrentBootRows(storage);
         assertTrue(storage.hookStates.removeIf(state ->
-                BridgeContract.PROCESS_ATHENA.equals(state.processId)
+                BridgeContract.PROCESS_SYSTEM_SERVER.equals(state.processId)
                         && DiagnosticsTargetIds.RUNTIME_IDENTITY.equals(
                         state.hookTargetId)));
         ResidencyDiagnosticsBackend backend = backend(storage, policy(8, 2, 60_000L));
@@ -1159,35 +1159,31 @@ public final class ResidencyDiagnosticsBackendTest {
                     .updatedAt(1L)
                     .build());
         }
-        for (String processId : Arrays.asList(
-                BridgeContract.PROCESS_SYSTEM_SERVER,
-                BridgeContract.PROCESS_ATHENA)) {
-            storage.hookStates.add(DiagnosticsHookState.builder()
-                    .processId(processId)
-                    .hookTargetId(DiagnosticsTargetIds.RUNTIME_PROCESS)
-                    .installStatus("FEATURES_INSTALLED")
-                    .bootId("boot")
-                    .updatedAt(2L)
-                    .build());
-            storage.hookStates.add(DiagnosticsHookState.builder()
-                    .processId(processId)
-                    .hookTargetId(DiagnosticsTargetIds.RUNTIME_CONFIG)
-                    .installStatus("CONFIG_READY")
-                    .bootId("boot")
-                    .updatedAt(3L)
-                    .build());
-            storage.hookStates.add(DiagnosticsHookState.builder()
-                    .processId(processId)
-                    .hookTargetId(DiagnosticsTargetIds.RUNTIME_IDENTITY)
-                    .installStatus("IDENTITY_READY")
-                    .bootId("boot")
-                    .updatedAt(4L)
-                    .build());
-        }
+        storage.hookStates.add(DiagnosticsHookState.builder()
+                .processId(BridgeContract.PROCESS_SYSTEM_SERVER)
+                .hookTargetId(DiagnosticsTargetIds.RUNTIME_PROCESS)
+                .installStatus("FEATURES_INSTALLED")
+                .bootId("boot")
+                .updatedAt(2L)
+                .build());
+        storage.hookStates.add(DiagnosticsHookState.builder()
+                .processId(BridgeContract.PROCESS_SYSTEM_SERVER)
+                .hookTargetId(DiagnosticsTargetIds.RUNTIME_CONFIG)
+                .installStatus("CONFIG_READY")
+                .bootId("boot")
+                .updatedAt(3L)
+                .build());
+        storage.hookStates.add(DiagnosticsHookState.builder()
+                .processId(BridgeContract.PROCESS_SYSTEM_SERVER)
+                .hookTargetId(DiagnosticsTargetIds.RUNTIME_IDENTITY)
+                .installStatus("IDENTITY_READY")
+                .bootId("boot")
+                .updatedAt(4L)
+                .build());
     }
 
     private static int expectedCurrentBootRowCount() {
-        return HookTargetIds.all().size() + 6;
+        return HookTargetIds.all().size() + 3;
     }
 
     private static void removeExpectedTarget(FakeStorage storage, String target) {

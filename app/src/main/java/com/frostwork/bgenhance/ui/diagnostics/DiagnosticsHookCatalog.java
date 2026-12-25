@@ -77,29 +77,11 @@ public final class DiagnosticsHookCatalog {
                 Kind.RUNTIME_IDENTITY,
                 "diagnostics_runtime_system_identity",
                 "系统服务应用识别"));
-        entries.add(runtime(
-                PROCESS_ATHENA,
-                DiagnosticsTargetIds.RUNTIME_PROCESS,
-                Kind.RUNTIME_PROCESS,
-                "diagnostics_runtime_athena_process",
-                "后台管理服务运行状态"));
-        entries.add(runtime(
-                PROCESS_ATHENA,
-                DiagnosticsTargetIds.RUNTIME_CONFIG,
-                Kind.RUNTIME_CONFIG,
-                "diagnostics_runtime_athena_config",
-                "后台管理服务设置同步"));
-        entries.add(runtime(
-                PROCESS_ATHENA,
-                DiagnosticsTargetIds.RUNTIME_IDENTITY,
-                Kind.RUNTIME_IDENTITY,
-                "diagnostics_runtime_athena_identity",
-                "后台管理服务应用识别"));
         entries.add(system(
                 HookTargetIds.DIAGNOSTICS_BRIDGE_STARTUP,
                 "diagnostics_hook_bridge_startup",
                 "运行记录连接"));
-        entries.add(athena(
+        entries.add(system(
                 HookTargetIds.ATHENA_PERIODIC,
                 "diagnostics_hook_athena_periodic",
                 "定期后台清理"));
@@ -111,15 +93,15 @@ public final class DiagnosticsHookCatalog {
                 HookTargetIds.OGUARD_FORCE_STOP,
                 "diagnostics_hook_oguard_force_stop",
                 "后台应用强制停止"));
-        entries.add(athena(
+        entries.add(system(
                 HookTargetIds.FAST_CLEAR_DISPATCH,
                 "diagnostics_hook_fast_clear",
                 "场景快速清理"));
-        entries.add(athena(
+        entries.add(system(
                 HookTargetIds.TOURNAMENT,
                 "diagnostics_hook_tournament",
                 "游戏场景清理"));
-        entries.add(athena(
+        entries.add(system(
                 HookTargetIds.MEMORY_GUARD_DISPATCH,
                 "diagnostics_hook_memory_guard",
                 "低内存清理"));
@@ -224,10 +206,6 @@ public final class DiagnosticsHookCatalog {
     public static Entry find(String processId, String hookTargetId) {
         if (processId == null || hookTargetId == null) return null;
         return BY_IDENTITY.get(identity(processId, hookTargetId));
-    }
-
-    private static Entry athena(String target, String titleKey, String title) {
-        return new Entry(target, PROCESS_ATHENA, titleKey, title, Kind.HOOK_TARGET);
     }
 
     private static Entry system(String target, String titleKey, String title) {

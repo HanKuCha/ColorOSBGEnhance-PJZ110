@@ -25,15 +25,10 @@ final class HomeDiagnosticsStatus {
     final Activation activation;
     final int installedPrimaryHooks;
     final boolean systemProcessReady;
-    final boolean athenaProcessReady;
     final boolean systemConfigSynced;
-    final boolean athenaConfigSynced;
     final boolean systemConfigError;
-    final boolean athenaConfigError;
     final boolean systemIdentityReady;
-    final boolean athenaIdentityReady;
     final boolean systemIdentityError;
-    final boolean athenaIdentityError;
     final boolean enabledOptionalHooksReady;
     private final Set<String> unavailablePrimaryHooks;
 
@@ -41,29 +36,19 @@ final class HomeDiagnosticsStatus {
             Activation activation,
             int installedPrimaryHooks,
             boolean systemProcessReady,
-            boolean athenaProcessReady,
             boolean systemConfigSynced,
-            boolean athenaConfigSynced,
             boolean systemConfigError,
-            boolean athenaConfigError,
             boolean systemIdentityReady,
-            boolean athenaIdentityReady,
             boolean systemIdentityError,
-            boolean athenaIdentityError,
             boolean enabledOptionalHooksReady,
             Set<String> unavailablePrimaryHooks) {
         this.activation = activation;
         this.installedPrimaryHooks = installedPrimaryHooks;
         this.systemProcessReady = systemProcessReady;
-        this.athenaProcessReady = athenaProcessReady;
         this.systemConfigSynced = systemConfigSynced;
-        this.athenaConfigSynced = athenaConfigSynced;
         this.systemConfigError = systemConfigError;
-        this.athenaConfigError = athenaConfigError;
         this.systemIdentityReady = systemIdentityReady;
-        this.athenaIdentityReady = athenaIdentityReady;
         this.systemIdentityError = systemIdentityError;
-        this.athenaIdentityError = athenaIdentityError;
         this.enabledOptionalHooksReady = enabledOptionalHooksReady;
         this.unavailablePrimaryHooks = Collections.unmodifiableSet(
                 new HashSet<>(unavailablePrimaryHooks));
@@ -102,13 +87,9 @@ final class HomeDiagnosticsStatus {
             Set<String> enabledHookTargets) {
         boolean hasCurrentRows = false;
         boolean systemReady = false;
-        boolean athenaReady = false;
         boolean systemSynced = false;
-        boolean athenaSynced = false;
         boolean systemConfigError = false;
-        boolean athenaConfigError = false;
         IdentityStatus systemIdentity = IdentityStatus.MISSING;
-        IdentityStatus athenaIdentity = IdentityStatus.MISSING;
         Set<String> installedHooks = new HashSet<>();
         Set<String> unavailableHooks = new HashSet<>();
         Set<String> enabledOptionalHooks = enabledOptionalHooks(enabledHookTargets);
@@ -116,35 +97,22 @@ final class HomeDiagnosticsStatus {
         if (rows != null && currentBootId != null && !currentBootId.isEmpty()) {
             for (DiagnosticsHookState row : rows) {
                 if (row == null || !currentBootId.equals(row.bootId)) continue;
+                if (!BridgeContract.PROCESS_SYSTEM_SERVER.equals(row.processId)) continue;
                 hasCurrentRows = true;
                 if (DiagnosticsTargetIds.RUNTIME_PROCESS.equals(row.hookTargetId)) {
                     boolean ready = ModuleRuntimeStatus.isCurrentVersion(
                             row.installStatus, localModuleVersionCode);
-                    if (BridgeContract.PROCESS_SYSTEM_SERVER.equals(row.processId)) {
-                        systemReady |= ready;
-                    } else if (BridgeContract.PROCESS_ATHENA.equals(row.processId)) {
-                        athenaReady |= ready;
-                    }
+                    systemReady |= ready;
                 } else if (DiagnosticsTargetIds.RUNTIME_CONFIG.equals(row.hookTargetId)) {
                     String installStatus = safe(row.installStatus);
                     boolean synced = installStatus.startsWith("CONFIG_READY")
                             && row.configRevision >= localConfigRevision;
                     boolean failed = installStatus.startsWith("CONFIG_ERROR");
-                    if (BridgeContract.PROCESS_SYSTEM_SERVER.equals(row.processId)) {
-                        systemSynced |= synced;
-                        systemConfigError |= failed;
-                    } else if (BridgeContract.PROCESS_ATHENA.equals(row.processId)) {
-                        athenaSynced |= synced;
-                        athenaConfigError |= failed;
-                    }
+                    systemSynced |= synced;
+                    systemConfigError |= failed;
                 } else if (DiagnosticsTargetIds.RUNTIME_IDENTITY.equals(row.hookTargetId)) {
-                    IdentityStatus identity = identityStatus(
+                    systemIdentity = identityStatus(
                             row, localConfigRevision, localPolicyRevision);
-                    if (BridgeContract.PROCESS_SYSTEM_SERVER.equals(row.processId)) {
-                        systemIdentity = identity;
-                    } else if (BridgeContract.PROCESS_ATHENA.equals(row.processId)) {
-                        athenaIdentity = identity;
-                    }
                 } else if (HookTargetIds.all().contains(row.hookTargetId)) {
                     String expectedProcessId = HookTargetIds.expectedProcessId(row.hookTargetId);
                     if (!expectedProcessId.isEmpty()
@@ -167,11 +135,10 @@ final class HomeDiagnosticsStatus {
         boolean optionalHooksReady = installedHooks.containsAll(enabledOptionalHooks);
 
         Activation activation;
-        if (systemReady && athenaReady
-                && systemSynced && athenaSynced
-                && !systemConfigError && !athenaConfigError
+        if (systemReady
+                && systemSynced
+                && !systemConfigError
                 && systemIdentity == IdentityStatus.READY
-                && athenaIdentity == IdentityStatus.READY
                 && installedHooks.containsAll(PRIMARY_HOOKS)
                 && optionalHooksReady) {
             activation = Activation.ACTIVE;
@@ -184,25 +151,20 @@ final class HomeDiagnosticsStatus {
                 activation,
                 installedPrimaryHookCount(installedHooks),
                 systemReady,
-                athenaReady,
                 systemSynced,
-                athenaSynced,
                 systemConfigError,
-                athenaConfigError,
                 systemIdentity == IdentityStatus.READY,
-                athenaIdentity == IdentityStatus.READY,
                 systemIdentity == IdentityStatus.FAILED,
-                athenaIdentity == IdentityStatus.FAILED,
                 optionalHooksReady,
                 unavailablePrimaryHooks);
     }
 
     boolean hasConfigError() {
-        return systemConfigError || athenaConfigError;
+        return systemConfigError;
     }
 
     boolean hasIdentityError() {
-        return systemIdentityError || athenaIdentityError;
+        return systemIdentityError;
     }
 
     boolean isPrimaryHookExplicitlyUnavailable(String hookTargetId) {
@@ -223,10 +185,10 @@ final class HomeDiagnosticsStatus {
         if (hasExplicitlyUnavailablePrimaryHook()) {
             return R.string.effect_primary_hook_unavailable;
         }
-        if (!systemProcessReady || !athenaProcessReady) {
+        if (!systemProcessReady) {
             return R.string.effect_restart_required;
         }
-        if (!systemIdentityReady || !athenaIdentityReady) {
+        if (!systemIdentityReady) {
             return R.string.effect_identity_pending;
         }
         if (installedPrimaryHooks < PRIMARY_HOOKS.size()) {
@@ -234,7 +196,7 @@ final class HomeDiagnosticsStatus {
         }
         if (!enabledOptionalHooksReady) return R.string.effect_optional_hook_unavailable;
         if (!serviceConnected) return R.string.effect_config_service_waiting;
-        if (!localConfigSynced || !systemConfigSynced || !athenaConfigSynced) {
+        if (!localConfigSynced || !systemConfigSynced) {
             return R.string.effect_config_pending;
         }
         return 0;

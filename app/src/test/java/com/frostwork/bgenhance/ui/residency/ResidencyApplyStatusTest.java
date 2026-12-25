@@ -44,15 +44,15 @@ public final class ResidencyApplyStatusTest {
     }
 
     @Test
-    public void bothProcessesMustReportCurrentConfigRevision() {
+    public void systemServerMustReportCurrentConfigRevision() {
         List<DiagnosticsHookState> rows = completeRows(7);
-        replaceConfig(rows, BridgeContract.PROCESS_ATHENA, 6);
+        replaceConfig(rows, BridgeContract.PROCESS_SYSTEM_SERVER, 6);
 
         HookStatusViewModel.State state = ready(rows);
         assertEquals(R.string.residency_apply_sync_pending,
                 message(state, true, false, 7, true, true));
 
-        replaceConfig(rows, BridgeContract.PROCESS_ATHENA, 7);
+        replaceConfig(rows, BridgeContract.PROCESS_SYSTEM_SERVER, 7);
         state = ready(rows);
         assertEquals(R.string.residency_apply_without_restart,
                 message(state, true, false, 7, true, true));
@@ -99,11 +99,11 @@ public final class ResidencyApplyStatusTest {
         assertEquals(R.string.residency_apply_after_activation,
                 message(empty, false, false, 7, true, true));
 
-        List<DiagnosticsHookState> oneProcess = new ArrayList<>();
-        oneProcess.add(process(BridgeContract.PROCESS_SYSTEM_SERVER));
+        List<DiagnosticsHookState> staleProcess = new ArrayList<>();
+        staleProcess.add(process(BridgeContract.PROCESS_SYSTEM_SERVER, "ENTRY_LOADED"));
         assertEquals(R.string.residency_apply_after_restart,
                 message(
-                        ready(oneProcess), true, false, 7, true, true));
+                        ready(staleProcess), true, false, 7, true, true));
     }
 
     @Test
@@ -133,9 +133,9 @@ public final class ResidencyApplyStatusTest {
     @Test
     public void configurationFailureIsNotReportedAsPendingSynchronization() {
         List<DiagnosticsHookState> rows = completeRows(7);
-        rows.removeIf(row -> BridgeContract.PROCESS_ATHENA.equals(row.processId)
+        rows.removeIf(row -> BridgeContract.PROCESS_SYSTEM_SERVER.equals(row.processId)
                 && DiagnosticsTargetIds.RUNTIME_CONFIG.equals(row.hookTargetId));
-        rows.add(configError(BridgeContract.PROCESS_ATHENA));
+        rows.add(configError(BridgeContract.PROCESS_SYSTEM_SERVER));
 
         assertEquals(R.string.residency_apply_config_error,
                 message(
@@ -145,7 +145,7 @@ public final class ResidencyApplyStatusTest {
     @Test
     public void identityFailureAndStaleIdentityNeverPromiseImmediateApplication() {
         List<DiagnosticsHookState> rows = completeRows(7);
-        replaceIdentity(rows, BridgeContract.PROCESS_ATHENA,
+        replaceIdentity(rows, BridgeContract.PROCESS_SYSTEM_SERVER,
                 "FAILED_FAIL_OPEN_IDENTITY_REBUILD", 7, 4);
         assertEquals(R.string.residency_apply_identity_error,
                 message(
@@ -174,9 +174,9 @@ public final class ResidencyApplyStatusTest {
                         ready(new ArrayList<>()), false, false, 7, false, false));
 
         List<DiagnosticsHookState> rows = completeRows(7);
-        rows.removeIf(row -> BridgeContract.PROCESS_ATHENA.equals(row.processId)
+        rows.removeIf(row -> BridgeContract.PROCESS_SYSTEM_SERVER.equals(row.processId)
                 && DiagnosticsTargetIds.RUNTIME_CONFIG.equals(row.hookTargetId));
-        rows.add(configError(BridgeContract.PROCESS_ATHENA));
+        rows.add(configError(BridgeContract.PROCESS_SYSTEM_SERVER));
         assertEquals(R.string.residency_apply_config_error,
                 message(
                         ready(rows), true, false, 7, false, false));

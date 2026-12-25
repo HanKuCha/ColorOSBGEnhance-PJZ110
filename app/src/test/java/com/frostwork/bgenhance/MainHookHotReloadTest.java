@@ -79,26 +79,31 @@ public final class MainHookHotReloadTest {
         assertEquals(List.of(MainHook.class.getName()), entries);
 
         List<String> scope = readNonEmptyLines("META-INF/xposed/scope.list");
-        assertTrue(scope.contains("system"));
-        assertTrue(scope.contains(ATHENA_PACKAGE));
+        assertEquals(List.of("system"), scope);
     }
 
     @Test
-    public void nonTargetProcessDetachesOnLoadAndRejectsHotReload() {
+    public void nonTargetAndStandaloneAthenaProcessesDetachOnLoadAndRejectHotReload() {
         RecordingFramework framework = new RecordingFramework();
         MainHook hook = attach(new MainHook(), framework);
 
         hook.onModuleLoaded(moduleLoadedParam(false, "com.example.unrelated"));
         assertEquals(1, framework.detachCalls.get());
 
+        RecordingFramework athenaClientFramework = new RecordingFramework();
+        MainHook athenaClientHook = attach(new MainHook(), athenaClientFramework);
+        athenaClientHook.onModuleLoaded(moduleLoadedParam(false, ATHENA_PACKAGE));
+        assertEquals(1, athenaClientFramework.detachCalls.get());
+
         FakeHotReloadingParam reloading = new FakeHotReloadingParam(false);
         assertFalse(hook.onHotReloading(reloading));
+        assertFalse(athenaClientHook.onHotReloading(reloading));
 
         FakeHandle stale = new FakeHandle(null, "stale");
         RecordingFramework nextFramework = new RecordingFramework();
         MainHook nextHook = attach(new MainHook(), nextFramework);
         nextHook.onHotReloaded(hotReloadedParam(
-                false, "com.example.unrelated", null, List.of(stale)));
+                false, ATHENA_PACKAGE, null, List.of(stale)));
 
         assertEquals(1, stale.unhookCount.get());
         assertEquals(1, nextFramework.detachCalls.get());
@@ -199,20 +204,25 @@ public final class MainHookHotReloadTest {
     }
 
     @Test
-    public void athenaHotReloadReplacesTerminalHooksAndRecoversClassLoaderFromOldHandles() {
+    public void athenaInSystemServerHotReloadReplacesBothFrameworkAndAthenaHooksFromOldHandles() {
         Set<Thread> baselineThreads = snapshotLiveThreads();
         ClassLoader targetLoader = getClass().getClassLoader();
         RecordingFramework gen1Framework = new RecordingFramework();
         MainHook gen1 = attach(new MainHook(), gen1Framework);
 
-        gen1.onModuleLoaded(moduleLoadedParam(false, ATHENA_PACKAGE));
+        gen1.onModuleLoaded(moduleLoadedParam(true, "system_server"));
+        gen1.onSystemServerStarting(() -> targetLoader);
+        int handlesBeforeAthena = snapshotFakeHandles().size();
         gen1.onPackageReady(packageReadyParam(ATHENA_PACKAGE, targetLoader));
 
         List<FakeHandle> gen1Handles = snapshotFakeHandles();
-        assertEquals(6, gen1Handles.size());
+        assertTrue(gen1Handles.size() >= handlesBeforeAthena + 5);
+        assertTrue(FeatureRegistry.isInstalled(HookTargetIds.DIAGNOSTICS_BRIDGE_STARTUP));
         assertTrue(FeatureRegistry.isInstalled(HookTargetIds.ATHENA_PERIODIC));
+        assertTrue(FeatureRegistry.isInstalled(HookTargetIds.MEMORY_GUARD_DISPATCH));
 
-        // Even if setSavedInstanceState rejects a ClassLoader, reload proceeds when handles exist.
+        // Even if setSavedInstanceState rejects ClassLoaders, reload proceeds when handles exist
+        // and recovers both framework and Athena ClassLoaders from oldHandles.
         FakeHotReloadingParam rejectingReload = new FakeHotReloadingParam(true);
         assertTrue(gen1.onHotReloading(rejectingReload));
         assertEquals(Collections.emptyList(), newAliveHookWorkerThreadNames(baselineThreads));
@@ -224,22 +234,25 @@ public final class MainHookHotReloadTest {
 
         RecordingFramework gen2Framework = new RecordingFramework();
         MainHook gen2 = attach(new MainHook(), gen2Framework);
-        gen2.onHotReloaded(hotReloadedParam(false, ATHENA_PACKAGE, null, handedOff));
+        gen2.onHotReloaded(hotReloadedParam(true, "system_server", null, handedOff));
 
-        assertEquals(0, gen2Framework.hookCalls.get());
+        assertEquals(0, gen2Framework.survivingNewHookIds().size());
         for (FakeHandle handle : gen1Handles) {
-            assertEquals(1, handle.replaceCount.get());
+            assertEquals("handle not replaced: " + handle.getId(), 1, handle.replaceCount.get());
             assertEquals(0, handle.unhookCount.get());
         }
         assertEquals(1, staleHandle.unhookCount.get());
+        assertTrue(FeatureRegistry.isInstalled(HookTargetIds.DIAGNOSTICS_BRIDGE_STARTUP));
         assertTrue(FeatureRegistry.isInstalled(HookTargetIds.ATHENA_PERIODIC));
+        assertTrue(FeatureRegistry.isInstalled(HookTargetIds.MEMORY_GUARD_DISPATCH));
     }
 
     @Test
-    public void athenaDynamicProfileTransfersClassLoaderNeutralCacheAcrossHotReload()
+    public void athenaDynamicProfileInSystemServerTransfersClassLoaderNeutralCacheAcrossHotReload()
             throws Exception {
+        ClassLoader frameworkLoader = getClass().getClassLoader();
         ClassLoader novelLoader = DynamicAthenaSupportTest.createNovelAthenaLoader(
-                getClass().getClassLoader(), true);
+                frameworkLoader, true);
         File pkgDir = tempFolder.newFolder("athena-dynamic");
         File apk = DynamicAthenaSupportTest.writeNovelStrippedVdexPackage(pkgDir, true);
         File vdex = new File(new File(pkgDir, "oat/arm64"), "Athena.vdex");
@@ -250,11 +263,12 @@ public final class MainHookHotReloadTest {
 
         RecordingFramework gen1Framework = new RecordingFramework();
         MainHook gen1 = attach(new MainHook(), gen1Framework);
-        gen1.onModuleLoaded(moduleLoadedParam(false, ATHENA_PACKAGE));
+        gen1.onModuleLoaded(moduleLoadedParam(true, "system_server"));
+        gen1.onSystemServerStarting(() -> frameworkLoader);
         gen1.onPackageReady(packageReadyParam(ATHENA_PACKAGE, novelLoader, appInfo));
 
         List<FakeHandle> gen1Handles = snapshotFakeHandles();
-        assertEquals(8, gen1Handles.size());
+        assertTrue(gen1Handles.size() >= 8);
         assertEquals(
                 "INSTALLED:profile=dynamic_dex,terminals=6,deopt=12,shared=2",
                 FeatureRegistry.installationStatus(HookTargetIds.ATHENA_PERIODIC).orElse(""));
@@ -265,6 +279,8 @@ public final class MainHookHotReloadTest {
         assertTrue(savedState instanceof Map);
         Map<?, ?> savedMap = (Map<?, ?>) savedState;
         assertSame(Object.class.getClassLoader(), savedMap.getClass().getClassLoader());
+        assertSame(frameworkLoader, savedMap.get(MainHook.STATE_TARGET_CLASS_LOADER));
+        assertSame(novelLoader, savedMap.get(MainHook.STATE_ATHENA_CLASS_LOADER));
         assertEquals(apk.getAbsolutePath(), savedMap.get(MainHook.STATE_ATHENA_SOURCE_DIR));
         assertTrue(savedMap.get(MainHook.STATE_ATHENA_PROFILE_JSON) instanceof String);
 
@@ -282,11 +298,11 @@ public final class MainHookHotReloadTest {
         RecordingFramework gen2Framework = new RecordingFramework();
         MainHook gen2 = attach(new MainHook(), gen2Framework);
         gen2.onHotReloaded(hotReloadedParam(
-                false, ATHENA_PACKAGE, savedState, new ArrayList<>(gen1Handles)));
+                true, "system_server", savedState, new ArrayList<>(gen1Handles)));
 
-        assertEquals(0, gen2Framework.hookCalls.get());
+        assertEquals(0, gen2Framework.survivingNewHookIds().size());
         for (FakeHandle handle : gen1Handles) {
-            assertEquals(1, handle.replaceCount.get());
+            assertEquals("handle not replaced: " + handle.getId(), 1, handle.replaceCount.get());
             assertEquals(0, handle.unhookCount.get());
         }
         assertEquals(
