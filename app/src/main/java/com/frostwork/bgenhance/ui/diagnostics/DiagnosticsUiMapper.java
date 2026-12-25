@@ -17,6 +17,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
@@ -609,12 +610,21 @@ public final class DiagnosticsUiMapper {
 
     public List<BehaviorDetailRow> mapBehaviorDetails(
             DiagnosticsBehavior selectedBehavior, BehaviorDetailStats snapshot) {
+        return mapBehaviorDetails(selectedBehavior, snapshot, Collections.emptySet());
+    }
+
+    public List<BehaviorDetailRow> mapBehaviorDetails(
+            DiagnosticsBehavior selectedBehavior,
+            BehaviorDetailStats snapshot,
+            Set<String> notApplicableFeatures) {
         Objects.requireNonNull(selectedBehavior, "selectedBehavior");
         Objects.requireNonNull(snapshot, "snapshot");
         if (!snapshot.isSuccessful()) {
             throw new IllegalArgumentException(
                     "cannot map failed behavior details: " + snapshot.errorCode);
         }
+        Set<String> hiddenFeatures = notApplicableFeatures == null
+                ? Collections.emptySet() : notApplicableFeatures;
 
         List<DiagnosticsBehaviorDetailCatalog.Entry> entries =
                 DiagnosticsBehaviorDetailCatalog.entriesFor(selectedBehavior);
@@ -647,13 +657,17 @@ public final class DiagnosticsUiMapper {
         ArrayList<BehaviorDetailRow> result = new ArrayList<>();
         for (int index = 0; index < entries.size(); index++) {
             DiagnosticsBehaviorDetailCatalog.Entry entry = entries.get(index);
+            Metrics metrics = entryMetrics.get(index).build();
+            if (metrics.isEmpty() && isEntryNotApplicable(entry, hiddenFeatures)) {
+                continue;
+            }
             result.add(new BehaviorDetailRow(
                     entry.stableId,
                     selectedBehavior,
                     entry.titleRes,
                     entry.titleFormatRes,
                     false,
-                    entryMetrics.get(index).build()));
+                    metrics));
         }
         Metrics fallback = fallbackMetrics.build();
         if (selectedBehavior == DiagnosticsBehavior.UNCLASSIFIED
@@ -667,6 +681,16 @@ public final class DiagnosticsUiMapper {
                     fallback));
         }
         return immutable(result);
+    }
+
+    private static boolean isEntryNotApplicable(
+            DiagnosticsBehaviorDetailCatalog.Entry entry,
+            Set<String> hiddenFeatures) {
+        if (hiddenFeatures.isEmpty() || entry.featureIds().isEmpty()) return false;
+        for (String featureId : entry.featureIds()) {
+            if (!hiddenFeatures.contains(featureId)) return false;
+        }
+        return true;
     }
 
     public List<HookTargetRow> mapHookTargets(DiagnosticsDataSource.HookStatePage page) {

@@ -36,38 +36,93 @@ final class DiagnosticsRowsAdapter
         void onApplicationClicked(String packageName, int userId);
     }
 
+    interface HookClickListener {
+        void onHookClicked(DiagnosticsUiMapper.HookTargetRow row, CharSequence title);
+    }
+
     private final ResidencyAppIconLoader iconLoader;
     private final ApplicationClickListener applicationClickListener;
     private final BehaviorClickListener behaviorClickListener;
+    private final HookClickListener hookClickListener;
     private List<DiagnosticsUiMapper.UiRow> items = new ArrayList<>();
     private Map<String, Long> stableIds = java.util.Collections.emptyMap();
 
     DiagnosticsRowsAdapter(Context context) {
-        this(context, null, null);
+        this(context, null, null, null);
     }
 
     DiagnosticsRowsAdapter(Context context, BehaviorClickListener behaviorClickListener) {
-        this(context, null, behaviorClickListener);
+        this(context, null, behaviorClickListener, null);
     }
 
     DiagnosticsRowsAdapter(
             Context context,
             ApplicationClickListener applicationClickListener,
             BehaviorClickListener behaviorClickListener) {
+        this(context, applicationClickListener, behaviorClickListener, null);
+    }
+
+    DiagnosticsRowsAdapter(
+            Context context,
+            ApplicationClickListener applicationClickListener,
+            BehaviorClickListener behaviorClickListener,
+            HookClickListener hookClickListener) {
         iconLoader = new ResidencyAppIconLoader(context);
         this.applicationClickListener = applicationClickListener;
         this.behaviorClickListener = behaviorClickListener;
+        this.hookClickListener = hookClickListener;
         setHasStableIds(true);
     }
 
     void submitList(List<DiagnosticsUiMapper.UiRow> nextItems) {
         List<DiagnosticsUiMapper.UiRow> replacement = nextItems == null
-                ? new ArrayList<>() : new ArrayList<>(nextItems);
+                ? new ArrayList<>() : sortForDisplay(nextItems);
         DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new RowDiff(items, replacement));
         Map<String, Long> replacementIds = DiagnosticsStableIds.reconcile(stableIds, replacement);
         items = replacement;
         stableIds = replacementIds;
         diff.dispatchUpdatesTo(this);
+    }
+
+    private static List<DiagnosticsUiMapper.UiRow> sortForDisplay(
+            List<DiagnosticsUiMapper.UiRow> source) {
+        ArrayList<DiagnosticsUiMapper.UiRow> result = new ArrayList<>(source);
+        if (result.size() <= 1 || !(result.get(0) instanceof DiagnosticsUiMapper.HookTargetRow)) {
+            return result;
+        }
+        result.sort((left, right) -> {
+            if (!(left instanceof DiagnosticsUiMapper.HookTargetRow)
+                    || !(right instanceof DiagnosticsUiMapper.HookTargetRow)) {
+                return 0;
+            }
+            return Integer.compare(
+                    hookSortBucket((DiagnosticsUiMapper.HookTargetRow) left),
+                    hookSortBucket((DiagnosticsUiMapper.HookTargetRow) right));
+        });
+        return result;
+    }
+
+    private static int hookSortBucket(DiagnosticsUiMapper.HookTargetRow row) {
+        if (!row.lastError.isEmpty() || !row.countsConsistent) return 0;
+        switch (row.status) {
+            case BOOTSTRAP_FAILED:
+            case FAILED:
+            case VERSION_MISMATCH:
+                return 0;
+            case UNSUPPORTED:
+            case PENDING:
+            case ENTRY_LOADED:
+            case MISSING:
+            case UNKNOWN:
+                return 1;
+            case READY:
+                return 2;
+            case INSTALLED:
+            case SKIPPED:
+            case NOT_APPLICABLE:
+            default:
+                return 3;
+        }
     }
 
     @Override
@@ -145,7 +200,7 @@ final class DiagnosticsRowsAdapter
         }
 
         void bind(DiagnosticsUiMapper.UiRow row) {
-            resetOptionalViews();
+            resetOptionalViews(row instanceof DiagnosticsUiMapper.ApplicationRow);
             if (row instanceof DiagnosticsUiMapper.ApplicationRow) {
                 bindApplication((DiagnosticsUiMapper.ApplicationRow) row);
             } else if (row instanceof DiagnosticsUiMapper.BehaviorRow) {
@@ -164,6 +219,7 @@ final class DiagnosticsRowsAdapter
                 if (application != null && application.identityConfirmed) {
                     bindPackageIcon(icon, application.packageName, application.userId);
                 } else {
+                    iconLoader.cancel(icon);
                     icon.setImageResource(uidIdentityIcon(row));
                 }
                 icon.setVisibility(View.VISIBLE);
@@ -177,10 +233,21 @@ final class DiagnosticsRowsAdapter
                 icon.setVisibility(View.VISIBLE);
                 bindPackageIcon(icon, row.packageName, row.userId);
                 title.setText(row.displayName);
-                String userLabel = row.userId >= 0
-                        ? context.getString(R.string.residency_user_id_label, row.userId)
-                        : context.getString(R.string.diagnostics_user_unknown);
-                setSubtitle(row.packageName + "\n" + userLabel);
+                if (row.userId > 0) {
+                    badge.setText(row.userId == 999
+                            ? context.getString(R.string.diagnostics_clone_badge, row.userId)
+                            : context.getString(R.string.diagnostics_user_badge, row.userId));
+                    badge.setTextColor(context.getColor(R.color.mode_active_text));
+                    badge.setBackgroundResource(R.drawable.bg_mode_active);
+                    badge.setVisibility(View.VISIBLE);
+                    setSubtitle(context.getString(R.string.residency_user_id_label, row.userId)
+                            + " · " + row.packageName);
+                } else if (row.userId < 0) {
+                    setSubtitle(context.getString(R.string.diagnostics_user_unknown)
+                            + " · " + row.packageName);
+                } else {
+                    setSubtitle(row.packageName);
+                }
             }
             metrics.setText(metricsSummary(context, row.totals));
             setDetail(applicationDetail(context, row));
@@ -197,6 +264,7 @@ final class DiagnosticsRowsAdapter
 
         private void bindPackageIcon(ImageView imageView, String packageName, int userId) {
             if (packageName == null || packageName.isEmpty()) {
+                iconLoader.cancel(imageView);
                 imageView.setImageResource(R.drawable.ic_residency_app);
                 return;
             }
@@ -231,9 +299,12 @@ final class DiagnosticsRowsAdapter
 
         private void bindHook(DiagnosticsUiMapper.HookTargetRow row) {
             Context context = itemView.getContext();
-            title.setText(hookTitle(row));
+            CharSequence titleText = context.getString(hookTitle(row));
+            title.setText(titleText);
             setSubtitle(context.getString(processTitle(row.expectedProcessId)));
             bindBadge(row.status);
+
+            boolean runtimeMeta = isRuntimeMetadataTarget(row.hookTargetId);
             if (row.rawHitCount > 0L || row.parsedCount > 0L
                     || row.identityResolvedCount > 0L) {
                 metrics.setText(context.getString(
@@ -241,6 +312,10 @@ final class DiagnosticsRowsAdapter
                         row.rawHitCount,
                         row.parsedCount,
                         row.identityResolvedCount));
+            } else if (runtimeMeta && row.status == DiagnosticsUiMapper.HookStatus.READY) {
+                metrics.setText(R.string.diagnostics_runtime_ready_metrics);
+            } else if (runtimeMeta && row.status == DiagnosticsUiMapper.HookStatus.PENDING) {
+                metrics.setText(R.string.diagnostics_runtime_pending_metrics);
             } else {
                 metrics.setText(R.string.diagnostics_no_activity);
             }
@@ -248,12 +323,14 @@ final class DiagnosticsRowsAdapter
             ArrayList<String> details = new ArrayList<>();
             int statusDetail = hookStatusDetailResource(row.status);
             if (statusDetail != 0) details.add(context.getString(statusDetail));
-            if (row.configRevision >= 0) {
+            boolean showRevisions = runtimeMeta
+                    || row.status != DiagnosticsUiMapper.HookStatus.INSTALLED;
+            if (showRevisions && row.configRevision >= 0) {
                 details.add(context.getString(
                         R.string.diagnostics_hook_config_revision,
                         row.configRevision));
             }
-            if (row.policyRevision >= 0) {
+            if (showRevisions && row.policyRevision >= 0) {
                 details.add(context.getString(
                         R.string.diagnostics_hook_policy_revision,
                         row.policyRevision));
@@ -268,6 +345,21 @@ final class DiagnosticsRowsAdapter
                 details.add(context.getString(R.string.diagnostics_hook_error_hint));
             }
             setDetail(joinLines(details));
+
+            if (hookClickListener != null) {
+                chevron.setVisibility(View.VISIBLE);
+                itemView.setClickable(true);
+                itemView.setFocusable(true);
+                actionDescriptionRes = R.string.diagnostics_hook_detail_action;
+                itemView.setOnClickListener(view ->
+                        hookClickListener.onHookClicked(row, titleText));
+            }
+        }
+
+        private static boolean isRuntimeMetadataTarget(String hookTargetId) {
+            return DiagnosticsTargetIds.RUNTIME_PROCESS.equals(hookTargetId)
+                    || DiagnosticsTargetIds.RUNTIME_CONFIG.equals(hookTargetId)
+                    || DiagnosticsTargetIds.RUNTIME_IDENTITY.equals(hookTargetId);
         }
 
         static int hookStatusDetailResource(DiagnosticsUiMapper.HookStatus status) {
@@ -284,9 +376,11 @@ final class DiagnosticsRowsAdapter
             }
         }
 
-        private void resetOptionalViews() {
-            iconLoader.cancel(icon);
-            icon.setVisibility(View.GONE);
+        private void resetOptionalViews(boolean keepIconRequest) {
+            if (!keepIconRequest) {
+                iconLoader.cancel(icon);
+                icon.setVisibility(View.GONE);
+            }
             subtitle.setVisibility(View.GONE);
             detail.setVisibility(View.GONE);
             badge.setVisibility(View.GONE);
@@ -539,6 +633,23 @@ final class DiagnosticsRowsAdapter
                 metrics.throttleBlocked);
         addMetric(values, context, R.string.diagnostics_result_unknown,
                 metrics.unknownResult);
+        long accounted = metrics.blocked
+                + metrics.failOpen
+                + metrics.passed
+                + metrics.observedOnly
+                + metrics.recovered
+                + metrics.noActionNeeded
+                + metrics.safetyAborted
+                + metrics.applied
+                + metrics.throttleAllowed
+                + metrics.throttleBlocked
+                + metrics.unknownResult;
+        long ignored = metrics.observed - accounted;
+        if (ignored > 0L) {
+            values.add(context.getString(
+                    R.string.diagnostics_result_ignored,
+                    UiUtils.formatGroupedCount(ignored)));
+        }
         return android.text.TextUtils.join(" · ", values);
     }
 
@@ -549,21 +660,26 @@ final class DiagnosticsRowsAdapter
 
     private static String applicationDetail(
             Context context, DiagnosticsUiMapper.ApplicationRow row) {
-        ArrayList<String> values = new ArrayList<>();
+        ArrayList<String> behaviors = new ArrayList<>();
         for (DiagnosticsBehavior behavior : DiagnosticsBehavior.all()) {
             DiagnosticsUiMapper.Metrics metrics = row.behavior(behavior);
             if (metrics.observed > 0L) {
-                values.add(context.getString(behaviorTitleRes(behavior))
-                        + " " + metrics.observed);
+                behaviors.add(context.getString(behaviorTitleRes(behavior))
+                        + " " + UiUtils.formatGroupedCount(metrics.observed));
             }
         }
-        if (values.isEmpty()) values.add(context.getString(R.string.diagnostics_no_activity));
+        ArrayList<String> lines = new ArrayList<>();
+        if (behaviors.isEmpty()) {
+            lines.add(context.getString(R.string.diagnostics_no_activity));
+        } else {
+            lines.add(android.text.TextUtils.join(" · ", behaviors));
+        }
         if (row.totals.lastAt > 0L) {
-            values.add(context.getString(
+            lines.add(context.getString(
                     R.string.diagnostics_recent_activity,
                     formatTime(row.totals.lastAt)));
         }
-        return joinLines(values);
+        return joinLines(lines);
     }
 
     private static String uidIdentitySubtitle(
@@ -634,7 +750,7 @@ final class DiagnosticsRowsAdapter
     }
 
     private static String formatTime(long timestamp) {
-        return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+        return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
                 .format(new Date(timestamp));
     }
 

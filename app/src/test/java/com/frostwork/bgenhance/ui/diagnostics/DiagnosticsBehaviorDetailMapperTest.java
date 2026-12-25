@@ -49,6 +49,18 @@ public final class DiagnosticsBehaviorDetailMapperTest {
     }
 
     @Test
+    public void notApplicableEmptyFeatureIsHiddenFromBehaviorDetails() {
+        List<DiagnosticsUiMapper.BehaviorDetailRow> rows = mapper.mapBehaviorDetails(
+                DiagnosticsBehavior.KILL,
+                BehaviorDetailStats.success(Collections.emptyList(), false),
+                Collections.singleton(FeatureIds.ATHENA_AI_BATTERY_CLEAR));
+        assertEquals(20, rows.size());
+        for (DiagnosticsUiMapper.BehaviorDetailRow row : rows) {
+            assertFalse("athena_ai_battery_clear".equals(row.stableId));
+        }
+    }
+
+    @Test
     public void allWakeResourceFreezeAndRecoveryPathsMapExactlyOnce() {
         EnumMap<DiagnosticsBehavior, List<DiagnosticsQuery.AggregateRow>> rows =
                 new EnumMap<>(DiagnosticsBehavior.class);

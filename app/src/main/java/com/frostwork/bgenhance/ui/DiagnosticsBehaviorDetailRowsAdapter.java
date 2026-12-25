@@ -27,12 +27,25 @@ final class DiagnosticsBehaviorDetailRowsAdapter
 
     void submitList(List<DiagnosticsUiMapper.BehaviorDetailRow> nextItems) {
         List<DiagnosticsUiMapper.BehaviorDetailRow> replacement = nextItems == null
-                ? new ArrayList<>() : new ArrayList<>(nextItems);
+                ? new ArrayList<>() : sortActiveFirst(nextItems);
         DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new RowDiff(items, replacement));
         Map<String, Long> replacementIds = DiagnosticsStableIds.reconcile(stableIds, replacement);
         items = replacement;
         stableIds = replacementIds;
         diff.dispatchUpdatesTo(this);
+    }
+
+    private static List<DiagnosticsUiMapper.BehaviorDetailRow> sortActiveFirst(
+            List<DiagnosticsUiMapper.BehaviorDetailRow> source) {
+        ArrayList<DiagnosticsUiMapper.BehaviorDetailRow> active = new ArrayList<>();
+        ArrayList<DiagnosticsUiMapper.BehaviorDetailRow> inactive = new ArrayList<>();
+        for (DiagnosticsUiMapper.BehaviorDetailRow row : source) {
+            if (row == null) continue;
+            if (!row.metrics.isEmpty()) active.add(row);
+            else inactive.add(row);
+        }
+        active.addAll(inactive);
+        return active;
     }
 
     @Override

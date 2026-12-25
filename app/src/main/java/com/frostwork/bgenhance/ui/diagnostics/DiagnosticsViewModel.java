@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -57,6 +58,7 @@ public final class DiagnosticsViewModel implements AutoCloseable {
         public final int totalItemCount;
         public final boolean hasMore;
         public final boolean historyTruncated;
+        public final boolean refreshing;
         public final String errorCode;
         public final long generation;
 
@@ -69,12 +71,27 @@ public final class DiagnosticsViewModel implements AutoCloseable {
                 boolean historyTruncated,
                 String errorCode,
                 long generation) {
+            this(view, status, items, totalItemCount, hasMore, historyTruncated,
+                    false, errorCode, generation);
+        }
+
+        private State(
+                View view,
+                Status status,
+                List<? extends DiagnosticsUiMapper.UiRow> items,
+                int totalItemCount,
+                boolean hasMore,
+                boolean historyTruncated,
+                boolean refreshing,
+                String errorCode,
+                long generation) {
             this.view = view;
             this.status = status;
             this.items = immutableRows(items);
             this.totalItemCount = Math.max(this.items.size(), totalItemCount);
             this.hasMore = hasMore;
             this.historyTruncated = historyTruncated;
+            this.refreshing = refreshing;
             this.errorCode = errorCode == null ? "" : errorCode;
             this.generation = generation;
         }
@@ -95,9 +112,11 @@ public final class DiagnosticsViewModel implements AutoCloseable {
 
     private final ArrayList<DiagnosticsQuery.AggregateRow> aggregateRows = new ArrayList<>();
     private List<DiagnosticsUiMapper.UiRow> allRows = Collections.emptyList();
+    private List<DiagnosticsUiMapper.UiRow> filteredRows = Collections.emptyList();
+    private String applicationQuery = "";
     private State state = new State(
             View.APPLICATION, Status.IDLE, Collections.emptyList(), 0,
-            false, false, "", 0L);
+            false, false, false, "", 0L);
     private Listener listener;
     private View selectedView = View.APPLICATION;
     private DiagnosticsDataSource.ManagedApplicationPage managedApplications =
@@ -133,7 +152,13 @@ public final class DiagnosticsViewModel implements AutoCloseable {
                 DiagnosticsDataSource.fromBackend(context, backend),
                 new DiagnosticsUiMapper(
                         () -> ModuleSettings.getConfigRevision(context),
-                        () -> ModuleSettings.getResidencyPolicy(context).policyRevision()),
+                        () -> {
+                            try {
+                                return ModuleSettings.getResidencyPolicy(context).policyRevision();
+                            } catch (RuntimeException ignored) {
+                                return -1L;
+                            }
+                        }),
                 callbackExecutor,
                 DEFAULT_UI_PAGE_SIZE,
                 DEFAULT_QUERY_PAGE_SIZE);
@@ -180,33 +205,86 @@ public final class DiagnosticsViewModel implements AutoCloseable {
     }
 
     public void load(View view) {
-        Objects.requireNonNull(view, "view");
-        final long requestGeneration;
-        final State loading;
+        loadInternal(view, false);
+    }
+
+    public void refresh() {
+        View view;
         synchronized (lock) {
             if (closed) return;
+            view = selectedView;
+        }
+        loadInternal(view, false);
+    }
+
+    public void refreshSilently() {
+        View view;
+        synchronized (lock) {
+            if (closed) return;
+            view = selectedView;
+        }
+        loadInternal(view, true);
+    }
+
+    public void setApplicationQuery(String query) {
+        String normalized = query == null ? "" : query.trim();
+        State next = null;
+        synchronized (lock) {
+            if (closed) return;
+            if (applicationQuery.equals(normalized)) return;
+            applicationQuery = normalized;
+            if (selectedView != View.APPLICATION
+                    || (state.status != Status.CONTENT && state.status != Status.EMPTY)) {
+                return;
+            }
+            filteredRows = filterRowsLocked(allRows);
+            visibleLimit = Math.min(uiPageSize, filteredRows.size());
+            next = filteredRows.isEmpty()
+                    ? new State(selectedView, Status.EMPTY, Collections.emptyList(), 0,
+                            false, contentHistoryTruncated, requestInFlight, "", generation)
+                    : contentStateLocked(requestInFlight);
+            state = next;
+        }
+        if (next != null) emit(next);
+    }
+
+    private void loadInternal(View view, boolean silent) {
+        Objects.requireNonNull(view, "view");
+        final long requestGeneration;
+        final State pending;
+        synchronized (lock) {
+            if (closed) return;
+            boolean keepVisible = silent
+                    && selectedView == view
+                    && (state.status == Status.CONTENT || state.status == Status.EMPTY);
             requestGeneration = ++generation;
             selectedView = view;
             requestInFlight = true;
-            visibleLimit = uiPageSize;
+            if (!keepVisible) {
+                visibleLimit = uiPageSize;
+                allRows = Collections.emptyList();
+                filteredRows = Collections.emptyList();
+                contentHistoryTruncated = false;
+            }
             aggregateRows.clear();
-            allRows = Collections.emptyList();
             managedApplications = DiagnosticsDataSource.ManagedApplicationPage.unsupported();
             uidResolutions = DiagnosticsDataSource.UidResolutionPage.unsupported();
             aggregateComplete = false;
             aggregateHistoryTruncated = false;
-            contentHistoryTruncated = false;
             managedApplicationsComplete = view != View.APPLICATION;
             uidResolutionComplete = view != View.APPLICATION;
             uidResolutionStarted = false;
             applicationMappingStarted = false;
-            loading = new State(
-                    view, Status.LOADING, Collections.emptyList(), 0,
-                    false, false, "",
-                    requestGeneration);
-            state = loading;
+            pending = keepVisible
+                    ? new State(
+                            view, state.status, state.items, state.totalItemCount,
+                            state.hasMore, state.historyTruncated, true, "", requestGeneration)
+                    : new State(
+                            view, Status.LOADING, Collections.emptyList(), 0,
+                            false, false, false, "", requestGeneration);
+            state = pending;
         }
-        emit(loading);
+        emit(pending);
         if (view == View.HOOK_TARGET) {
             requestHookStates(requestGeneration);
         } else if (view == View.BEHAVIOR) {
@@ -217,22 +295,13 @@ public final class DiagnosticsViewModel implements AutoCloseable {
         }
     }
 
-    public void refresh() {
-        View view;
-        synchronized (lock) {
-            if (closed) return;
-            view = selectedView;
-        }
-        load(view);
-    }
-
     public void loadNextPage() {
         State next;
         synchronized (lock) {
             if (closed || requestInFlight || state.status != Status.CONTENT
                     || !state.hasMore) return;
-            visibleLimit = Math.min(allRows.size(), visibleLimit + uiPageSize);
-            next = contentStateLocked();
+            visibleLimit = Math.min(filteredRows.size(), visibleLimit + uiPageSize);
+            next = contentStateLocked(false);
             state = next;
         }
         emit(next);
@@ -255,6 +324,7 @@ public final class DiagnosticsViewModel implements AutoCloseable {
             listener = null;
             aggregateRows.clear();
             allRows = Collections.emptyList();
+            filteredRows = Collections.emptyList();
             closeDataSource = true;
         }
         if (closeDataSource) {
@@ -445,6 +515,7 @@ public final class DiagnosticsViewModel implements AutoCloseable {
             mapped = applications.authoritative
                     ? mapper.mapApplications(applications.items, resolutions, aggregates)
                     : mapper.mapApplications(resolutions, aggregates);
+            mapped = sortApplicationsByActivity(mapped);
         } catch (RuntimeException error) {
             finishError(requestGeneration, View.APPLICATION, "mapping_failed");
             return;
@@ -456,6 +527,21 @@ public final class DiagnosticsViewModel implements AutoCloseable {
         }
         finishContent(
                 requestGeneration, View.APPLICATION, mapped, historyTruncated);
+    }
+
+    private static List<DiagnosticsUiMapper.ApplicationRow> sortApplicationsByActivity(
+            List<DiagnosticsUiMapper.ApplicationRow> rows) {
+        if (rows == null || rows.size() <= 1) return rows;
+        ArrayList<DiagnosticsUiMapper.ApplicationRow> sorted = new ArrayList<>(rows);
+        sorted.sort((left, right) -> {
+            int cmp = Long.compare(right.totals.observed, left.totals.observed);
+            if (cmp != 0) return cmp;
+            cmp = Long.compare(right.totals.lastAt, left.totals.lastAt);
+            if (cmp != 0) return cmp;
+            if (left.manageable != right.manageable) return left.manageable ? -1 : 1;
+            return left.displayName.compareToIgnoreCase(right.displayName);
+        });
+        return sorted;
     }
 
     private void requestHookStates(long requestGeneration) {
@@ -505,17 +591,64 @@ public final class DiagnosticsViewModel implements AutoCloseable {
         State next;
         synchronized (lock) {
             if (!isCurrentLocked(requestGeneration, view)) return;
+            int priorLimit = Math.max(uiPageSize, visibleLimit);
             allRows = immutableRows(mapped);
+            filteredRows = filterRowsLocked(allRows);
             contentHistoryTruncated = historyTruncated;
             requestInFlight = false;
-            visibleLimit = Math.min(uiPageSize, allRows.size());
-            next = allRows.isEmpty()
+            visibleLimit = Math.min(priorLimit, filteredRows.size());
+            next = filteredRows.isEmpty()
                     ? new State(view, Status.EMPTY, Collections.emptyList(), 0,
-                            false, historyTruncated, "", requestGeneration)
-                    : contentStateLocked();
+                            false, historyTruncated, false, "", requestGeneration)
+                    : contentStateLocked(false);
             state = next;
         }
         emit(next);
+    }
+
+    private List<DiagnosticsUiMapper.UiRow> filterRowsLocked(
+            List<DiagnosticsUiMapper.UiRow> source) {
+        if (selectedView != View.APPLICATION || applicationQuery.isEmpty() || source.isEmpty()) {
+            return source;
+        }
+        String needle = applicationQuery.toLowerCase(Locale.ROOT);
+        ArrayList<DiagnosticsUiMapper.UiRow> matched = new ArrayList<>();
+        for (DiagnosticsUiMapper.UiRow row : source) {
+            if (!(row instanceof DiagnosticsUiMapper.ApplicationRow)) continue;
+            if (matchesApplicationQuery((DiagnosticsUiMapper.ApplicationRow) row, needle)) {
+                matched.add(row);
+            }
+        }
+        return Collections.unmodifiableList(matched);
+    }
+
+    private static boolean matchesApplicationQuery(
+            DiagnosticsUiMapper.ApplicationRow row, String needle) {
+        if (containsIgnoreCase(row.displayName, needle)
+                || containsIgnoreCase(row.packageName, needle)) {
+            return true;
+        }
+        if (row.identityUid >= 0 && String.valueOf(row.identityUid).contains(needle)) {
+            return true;
+        }
+        if (row.userId >= 0 && String.valueOf(row.userId).equals(needle)) {
+            return true;
+        }
+        for (int uid : row.observedUids) {
+            if (String.valueOf(uid).contains(needle)) return true;
+        }
+        for (DiagnosticsDataSource.ResolvedApplication app : row.identityApplications) {
+            if (app != null && (containsIgnoreCase(app.displayName, needle)
+                    || containsIgnoreCase(app.packageName, needle))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsIgnoreCase(String value, String needle) {
+        return value != null && !value.isEmpty()
+                && value.toLowerCase(Locale.ROOT).contains(needle);
     }
 
     private void finishError(long requestGeneration, View view, String requestedErrorCode) {
@@ -525,6 +658,7 @@ public final class DiagnosticsViewModel implements AutoCloseable {
             requestInFlight = false;
             aggregateRows.clear();
             allRows = Collections.emptyList();
+            filteredRows = Collections.emptyList();
             aggregateComplete = false;
             aggregateHistoryTruncated = false;
             contentHistoryTruncated = false;
@@ -534,7 +668,7 @@ public final class DiagnosticsViewModel implements AutoCloseable {
             applicationMappingStarted = false;
             String errorCode = normalizeError(requestedErrorCode);
             error = new State(view, Status.ERROR, Collections.emptyList(), 0,
-                    false, false, errorCode, requestGeneration);
+                    false, false, false, errorCode, requestGeneration);
             state = error;
         }
         emit(error);
@@ -550,15 +684,16 @@ public final class DiagnosticsViewModel implements AutoCloseable {
                 .build();
     }
 
-    private State contentStateLocked() {
-        int count = Math.min(visibleLimit, allRows.size());
+    private State contentStateLocked(boolean refreshing) {
+        int count = Math.min(visibleLimit, filteredRows.size());
         return new State(
                 selectedView,
                 Status.CONTENT,
-                allRows.subList(0, count),
-                allRows.size(),
-                count < allRows.size(),
+                filteredRows.subList(0, count),
+                filteredRows.size(),
+                count < filteredRows.size(),
                 contentHistoryTruncated,
+                refreshing,
                 "",
                 generation);
     }
@@ -598,7 +733,8 @@ public final class DiagnosticsViewModel implements AutoCloseable {
         return Collections.unmodifiableList(new ArrayList<>(values));
     }
 
-    private static String normalizeError(String value) {
-        return value == null || value.trim().isEmpty() ? "query_failed" : value.trim();
+    private static String normalizeError(String errorCode) {
+        if (errorCode == null || errorCode.trim().isEmpty()) return "query_failed";
+        return errorCode.trim();
     }
 }

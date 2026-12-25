@@ -46,6 +46,16 @@
         android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.Summary"
         android:visibility="gone" />
 
+    <com.google.android.material.progressindicator.LinearProgressIndicator
+        android:id="@+id/diagnostics_detail_progress_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="6dp"
+        android:indeterminate="true"
+        android:visibility="gone"
+        app:trackCornerRadius="2dp"
+        app:trackThickness="3dp" />
+
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/diagnostics_detail_card"
         android:layout_width="match_parent"

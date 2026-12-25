@@ -6,13 +6,13 @@
         android:id="@+id/action_refresh_diagnostics"
         android:icon="@drawable/ic_diagnostics_refresh"
         android:title="@string/refresh_diagnostics"
-        app:showAsAction="ifRoom" />
+        app:showAsAction="always" />
 
     <item
         android:id="@+id/action_export_diagnostics"
-        android:icon="@drawable/ic_diagnostics_export"
+        android:icon="@drawable/ic_diagnostics_copy"
         android:title="@string/copy_debug"
-        app:showAsAction="ifRoom" />
+        app:showAsAction="always" />
 
     <item
         android:id="@+id/action_save_full_diagnostics"

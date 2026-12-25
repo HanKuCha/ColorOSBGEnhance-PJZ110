@@ -1,17 +1,23 @@
 package com.frostwork.bgenhance.ui.diagnostics;
 
 import android.content.Context;
+import com.frostwork.bgenhance.HookTargetIds;
 import com.frostwork.bgenhance.diagnostics.BehaviorDetailStats;
+import com.frostwork.bgenhance.diagnostics.DiagnosticsHookState;
 import com.frostwork.bgenhance.diagnostics.ResidencyDiagnosticsBackend;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
-/** Generation-aware state owner for one behavior detail screen. */
+/** Generation-aware asynchronous state owner for one diagnostics behavior drill-down. */
 public final class DiagnosticsBehaviorDetailViewModel implements AutoCloseable {
+    private static final int MAX_HOOK_STATES = 256;
+
     public enum Status {
         IDLE,
         LOADING,
@@ -29,6 +35,7 @@ public final class DiagnosticsBehaviorDetailViewModel implements AutoCloseable {
         public final List<DiagnosticsUiMapper.BehaviorDetailRow> items;
         public final DiagnosticsUiMapper.Metrics totals;
         public final boolean historyTruncated;
+        public final boolean refreshing;
         public final String errorCode;
         public final long generation;
 
@@ -38,6 +45,7 @@ public final class DiagnosticsBehaviorDetailViewModel implements AutoCloseable {
                 List<DiagnosticsUiMapper.BehaviorDetailRow> items,
                 DiagnosticsUiMapper.Metrics totals,
                 boolean historyTruncated,
+                boolean refreshing,
                 String errorCode,
                 long generation) {
             this.behavior = behavior;
@@ -47,6 +55,7 @@ public final class DiagnosticsBehaviorDetailViewModel implements AutoCloseable {
                     : Collections.unmodifiableList(new ArrayList<>(items));
             this.totals = totals == null ? DiagnosticsUiMapper.emptyMetrics() : totals;
             this.historyTruncated = historyTruncated;
+            this.refreshing = refreshing;
             this.errorCode = errorCode == null ? "" : errorCode;
             this.generation = generation;
         }
@@ -57,6 +66,7 @@ public final class DiagnosticsBehaviorDetailViewModel implements AutoCloseable {
     private final DiagnosticsDataSource dataSource;
     private final DiagnosticsUiMapper mapper;
     private final Executor callbackExecutor;
+
     private State state;
     private Listener listener;
     private long generation;
@@ -71,7 +81,7 @@ public final class DiagnosticsBehaviorDetailViewModel implements AutoCloseable {
         Context stableContext = applicationContext == null ? requested : applicationContext;
         return new DiagnosticsBehaviorDetailViewModel(
                 behavior,
-                DiagnosticsDataSource.fromBackend(backend),
+                DiagnosticsDataSource.fromBackend(stableContext, backend),
                 new DiagnosticsUiMapper(),
                 stableContext.getMainExecutor());
     }
@@ -87,7 +97,7 @@ public final class DiagnosticsBehaviorDetailViewModel implements AutoCloseable {
         this.callbackExecutor = Objects.requireNonNull(callbackExecutor, "callbackExecutor");
         state = new State(
                 behavior, Status.IDLE, Collections.emptyList(), null,
-                false, "", 0L);
+                false, false, "", 0L);
     }
 
     public void setListener(Listener listener) {
@@ -107,31 +117,49 @@ public final class DiagnosticsBehaviorDetailViewModel implements AutoCloseable {
     }
 
     public void load() {
+        loadInternal(false);
+    }
+
+    public void refresh() {
+        loadInternal(false);
+    }
+
+    public void refreshSilently() {
+        loadInternal(true);
+    }
+
+    private void loadInternal(boolean silent) {
         final long requestGeneration;
-        final State loading;
+        final State pending;
         synchronized (lock) {
             if (closed) return;
             requestGeneration = ++generation;
-            loading = new State(
-                    behavior, Status.LOADING, Collections.emptyList(), null,
-                    false, "",
-                    requestGeneration);
-            state = loading;
+            boolean keepContent = silent && state.status == Status.CONTENT;
+            pending = keepContent
+                    ? new State(
+                            behavior, Status.CONTENT, state.items, state.totals,
+                            state.historyTruncated, true, "", requestGeneration)
+                    : new State(
+                            behavior, Status.LOADING, Collections.emptyList(), null,
+                            false, false, "", requestGeneration);
+            state = pending;
         }
-        emit(loading);
+        emit(pending);
 
-        CompletableFuture<BehaviorDetailStats> future;
+        CompletableFuture<BehaviorDetailStats> statsFuture;
         try {
-            future = dataSource.queryBehaviorDetailsAsync(behavior);
+            statsFuture = dataSource.queryBehaviorDetailsAsync(behavior);
         } catch (RuntimeException error) {
             finishError(requestGeneration, "query_failed");
             return;
         }
-        if (future == null) {
+        if (statsFuture == null) {
             finishError(requestGeneration, "query_failed");
             return;
         }
-        future.whenComplete((snapshot, failure) -> {
+
+        CompletableFuture<Set<String>> notApplicableFuture = loadNotApplicableFeaturesAsync();
+        statsFuture.whenComplete((snapshot, failure) -> {
             if (failure != null || snapshot == null) {
                 finishError(requestGeneration, "query_failed");
                 return;
@@ -140,21 +168,70 @@ public final class DiagnosticsBehaviorDetailViewModel implements AutoCloseable {
                 finishError(requestGeneration, snapshot.errorCode);
                 return;
             }
-            List<DiagnosticsUiMapper.BehaviorDetailRow> rows;
-            try {
-                rows = mapper.mapBehaviorDetails(behavior, snapshot);
-            } catch (RuntimeException error) {
-                finishError(requestGeneration, "mapping_failed");
-                return;
-            }
-            DiagnosticsUiMapper.Metrics totals = DiagnosticsUiMapper.sumDetailMetrics(rows);
-            finishContent(
-                    requestGeneration, rows, totals, snapshot.historyTruncated);
+            notApplicableFuture.whenComplete((hiddenFeatures, ignored) -> {
+                List<DiagnosticsUiMapper.BehaviorDetailRow> rows;
+                try {
+                    rows = mapper.mapBehaviorDetails(
+                            behavior,
+                            snapshot,
+                            hiddenFeatures == null ? Collections.emptySet() : hiddenFeatures);
+                } catch (RuntimeException error) {
+                    finishError(requestGeneration, "mapping_failed");
+                    return;
+                }
+                DiagnosticsUiMapper.Metrics totals = DiagnosticsUiMapper.sumDetailMetrics(rows);
+                finishContent(
+                        requestGeneration, rows, totals, snapshot.historyTruncated);
+            });
         });
     }
 
-    public void refresh() {
-        load();
+    private CompletableFuture<Set<String>> loadNotApplicableFeaturesAsync() {
+        String currentBootId;
+        CompletableFuture<DiagnosticsDataSource.HookStatePage> hookFuture;
+        try {
+            currentBootId = dataSource.currentBootId();
+            if (currentBootId == null || currentBootId.trim().isEmpty()) {
+                return CompletableFuture.completedFuture(Collections.emptySet());
+            }
+            hookFuture = dataSource.queryHookStatesAsync(MAX_HOOK_STATES);
+        } catch (RuntimeException ignored) {
+            return CompletableFuture.completedFuture(Collections.emptySet());
+        }
+        if (hookFuture == null) {
+            return CompletableFuture.completedFuture(Collections.emptySet());
+        }
+        String expectedBoot = currentBootId.trim();
+        return hookFuture.handle((page, failure) -> {
+            if (failure != null || page == null || !page.isSuccessful() || page.items.isEmpty()) {
+                return Collections.emptySet();
+            }
+            Set<String> installedTargets = new HashSet<>();
+            Set<String> notApplicableTargets = new HashSet<>();
+            Set<String> notApplicableFeatures = new HashSet<>();
+            for (DiagnosticsHookState row : page.items) {
+                if (row == null || !expectedBoot.equals(row.bootId)) continue;
+                String status = row.installStatus == null ? "" : row.installStatus;
+                if (status.startsWith("INSTALLED")) {
+                    installedTargets.add(row.hookTargetId);
+                } else if (status.startsWith("NOT_APPLICABLE")) {
+                    notApplicableTargets.add(row.hookTargetId);
+                    if (row.featureId != null && !row.featureId.isEmpty()) {
+                        notApplicableFeatures.add(row.featureId);
+                    }
+                }
+            }
+            notApplicableTargets.removeAll(installedTargets);
+            for (String target : notApplicableTargets) {
+                for (com.frostwork.bgenhance.ui.FeatureCatalog.FeatureSpec spec
+                        : com.frostwork.bgenhance.ui.FeatureCatalog.all()) {
+                    if (target.equals(spec.hookTargetId)) {
+                        notApplicableFeatures.add(spec.featureId);
+                    }
+                }
+            }
+            return notApplicableFeatures;
+        });
     }
 
     private void finishContent(
@@ -167,49 +244,64 @@ public final class DiagnosticsBehaviorDetailViewModel implements AutoCloseable {
             if (closed || requestGeneration != generation) return;
             content = new State(
                     behavior, Status.CONTENT, rows, totals,
-                    historyTruncated, "", requestGeneration);
+                    historyTruncated, false, "", requestGeneration);
             state = content;
         }
         emit(content);
     }
 
-    private void finishError(long requestGeneration, String errorCode) {
+    private void finishError(long requestGeneration, String requestedErrorCode) {
         State error;
         synchronized (lock) {
             if (closed || requestGeneration != generation) return;
+            String code = requestedErrorCode == null || requestedErrorCode.trim().isEmpty()
+                    ? "query_failed" : requestedErrorCode.trim();
             error = new State(
-                    behavior,
-                    Status.ERROR,
-                    Collections.emptyList(),
-                    null,
-                    false,
-                    errorCode == null || errorCode.isEmpty()
-                            ? "database_unavailable" : errorCode,
-                    requestGeneration);
+                    behavior, Status.ERROR, Collections.emptyList(), null,
+                    false, false, code, requestGeneration);
             state = error;
         }
         emit(error);
     }
 
-    private void emit(State expected) {
-        callbackExecutor.execute(() -> {
-            Listener target;
-            synchronized (lock) {
-                if (closed || state != expected) return;
-                target = listener;
-            }
-            if (target != null) target.onStateChanged(expected);
-        });
+    private void emit(State expectedState) {
+        try {
+            callbackExecutor.execute(() -> {
+                Listener current;
+                synchronized (lock) {
+                    if (closed || state != expectedState
+                            || generation != expectedState.generation) return;
+                    current = listener;
+                }
+                if (current != null) {
+                    try {
+                        current.onStateChanged(expectedState);
+                    } catch (RuntimeException ignored) {
+                        // A rendering callback cannot invalidate diagnostics state.
+                    }
+                }
+            });
+        } catch (RuntimeException ignored) {
+            // A detached UI executor must not break background diagnostics.
+        }
     }
 
     @Override
     public void close() {
+        boolean shouldClose;
         synchronized (lock) {
             if (closed) return;
             closed = true;
-            listener = null;
             generation++;
+            listener = null;
+            shouldClose = true;
         }
-        dataSource.close();
+        if (shouldClose) {
+            try {
+                dataSource.close();
+            } catch (RuntimeException ignored) {
+                // UI teardown cannot fail on optional diagnostics cleanup.
+            }
+        }
     }
 }
