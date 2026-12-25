@@ -421,6 +421,55 @@ public final class HansWakeHookTest {
     }
 
     @Test
+    public void sceneKernelGateUsesFullPackageIdentityReturnsHoldAndAllowsEmergencyWakes()
+            throws Throwable {
+        Object holdToken = new Object();
+        Object trueToken = new Object();
+        RecordingReporter reporter = new RecordingReporter();
+        HansWakeHook hook = hook((target, source) -> decision(
+                target, source, blockedWake(WakeSource.ASYNC_BINDER), true, true,
+                false, 1L, 2L, 0L, Map.of(PACKAGE, UID)),
+                () -> 1_000L, reporter);
+        hook.setUnfreezingHoldValueForTests(holdToken);
+
+        // Blocked AsyncBinder on frozen managed app returns HOLD without calling proceed
+        OplusHansPackage frozenManaged =
+                new OplusHansPackage(UID, PACKAGE, true, false, new Object());
+        FakeChain blocked = FakeChain.returning(
+                trueToken, frozenManaged, 1234, "AsyncBinder", "aidl");
+        assertSame(holdToken, hook.interceptSceneKernel(blocked));
+        assertEquals(0, blocked.proceedCalls());
+        assertEquals(1, reporter.records.size());
+        assertEquals(PACKAGE, reporter.records.get(0).event.packageName);
+
+        // Emergency FullAsyncBinder and AsyncBinderMax always pass through!
+        FakeChain fullBinder = FakeChain.returning(
+                trueToken, frozenManaged, 1234, "FullAsyncBinder", "free_buffer_full");
+        FakeChain maxBinder = FakeChain.returning(
+                trueToken, frozenManaged, 1234, "AsyncBinderMax", "");
+        assertSame(trueToken, hook.interceptSceneKernel(fullBinder));
+        assertSame(trueToken, hook.interceptSceneKernel(maxBinder));
+        assertEquals(1, fullBinder.proceedCalls());
+        assertEquals(1, maxBinder.proceedCalls());
+
+        // Kernel boot probe (-1, "PKG", -99) and disablehans/free_buffer_full pass through
+        // without unparsed hits or policy calls!
+        FakeChain bootProbe = FakeChain.returning(
+                null, 0, 0, 0, 0, -1, "PKG", -99);
+        FakeChain disableHans = FakeChain.returning(
+                null, 0, 0, 0, 0, UID, "disablehans", 0);
+        FakeChain freeBufferFull = FakeChain.returning(
+                null, 0, 0, 0, 0, UID, "free_buffer_full", 0);
+        assertNull(hook.interceptKernel(bootProbe));
+        assertNull(hook.interceptKernel(disableHans));
+        assertNull(hook.interceptKernel(freeBufferFull));
+        assertEquals(1, bootProbe.proceedCalls());
+        assertEquals(1, disableHans.proceedCalls());
+        assertEquals(1, freeBufferFull.proceedCalls());
+        assertEquals(0, reporter.unparsedArgumentHits);
+    }
+
+    @Test
     public void unknownKernelAndTerminalSourcesFailOpenWithoutPolicyLookup() throws Throwable {
         AtomicInteger decisions = new AtomicInteger();
         RecordingReporter reporter = new RecordingReporter();

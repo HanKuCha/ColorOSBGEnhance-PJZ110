@@ -18,8 +18,64 @@ public final class HansRuntime {
             "com.android.server.am.OplusHansManager";
     private static final String CGROUP_CLASS =
             "com.android.server.hans.freeze.HansCGroup";
+    private static final String SCENE_MANAGER_CLASS =
+            "com.android.server.hans.scene.HansSceneManager";
+    private static final String UNFREEZING_ENUM_CLASS =
+            "com.android.server.hans.scene.HansSceneManager$Unfreezing";
 
     private HansRuntime() {}
+
+    /**
+     * Resolves {@code HansSceneManager.unfreezeForKernel(OplusHansPackage, int, String, String)}
+     * and its {@code Unfreezing.HOLD} return token, or {@code null} when absent on older ROMs.
+     */
+    public static SceneKernelWakeTarget resolveSceneKernelWake(ClassLoader loader) {
+        try {
+            Class<?> packageType = Class.forName(PACKAGE_CLASS, false, loader);
+            if (!HansObjectAdapter.prepare(packageType)) return null;
+            Class<?> sceneType = Class.forName(SCENE_MANAGER_CLASS, false, loader);
+            Class<?> unfreezingType = Class.forName(UNFREEZING_ENUM_CLASS, false, loader);
+            if (!unfreezingType.isEnum()) return null;
+            Object holdValue = null;
+            Object[] constants = unfreezingType.getEnumConstants();
+            if (constants != null) {
+                for (Object constant : constants) {
+                    if ("HOLD".equals(((Enum<?>) constant).name())) {
+                        holdValue = constant;
+                        break;
+                    }
+                }
+            }
+            if (holdValue == null) return null;
+            Method method = sceneType.getDeclaredMethod(
+                    "unfreezeForKernel",
+                    packageType,
+                    int.class,
+                    String.class,
+                    String.class);
+            if (!Modifier.isPublic(method.getModifiers())
+                    || Modifier.isStatic(method.getModifiers())
+                    || method.getReturnType() != unfreezingType) {
+                return null;
+            }
+            return new SceneKernelWakeTarget(method, holdValue);
+        } catch (ClassNotFoundException | NoSuchMethodException | LinkageError | RuntimeException e) {
+            return null;
+        }
+    }
+
+    public static final class SceneKernelWakeTarget {
+        private final Method method;
+        private final Object holdReturnValue;
+
+        private SceneKernelWakeTarget(Method method, Object holdReturnValue) {
+            this.method = Objects.requireNonNull(method, "method");
+            this.holdReturnValue = Objects.requireNonNull(holdReturnValue, "holdReturnValue");
+        }
+
+        public Method method() { return method; }
+        public Object holdReturnValue() { return holdReturnValue; }
+    }
 
     public static CapabilityMatrix inspect(ClassLoader loader) {
         EnumMap<Capability, Entry> entries = new EnumMap<>(Capability.class);

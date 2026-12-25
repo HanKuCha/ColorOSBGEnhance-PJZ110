@@ -84,8 +84,11 @@ public final class WakeThrottleState {
                 updated = current.withEntry(entryIndex, new Entry(
                         uid, source, requestedVersion, nowElapsedMs));
             } else {
-                updated = current.withInserted(new Entry(
-                        uid, source, requestedVersion, nowElapsedMs));
+                updated = current.withInserted(
+                        new Entry(uid, source, requestedVersion, nowElapsedMs),
+                        requestedVersion,
+                        nowElapsedMs,
+                        cooldownMs);
             }
             if (!requestedVersion.equals(latestVersion.get())) {
                 return Outcome.FAIL_OPEN;
@@ -161,12 +164,37 @@ public final class WakeThrottleState {
             return new Bucket(copy);
         }
 
-        private Bucket withInserted(Entry entry) {
+        private Bucket withInserted(
+                Entry entry,
+                Version currentVersion,
+                long nowElapsedMs,
+                long cooldownMs) {
             if (entries.length < BUCKET_SIZE) {
                 Entry[] copy = new Entry[entries.length + 1];
                 System.arraycopy(entries, 0, copy, 0, entries.length);
                 copy[entries.length] = entry;
                 return new Bucket(copy);
+            }
+            // Prefer evicting stale-version entries, then expired-window entries,
+            // before falling back to hash-based eviction of an active slot.
+            for (int index = 0; index < entries.length; index++) {
+                if (!currentVersion.equals(entries[index].version)) {
+                    return withEntry(index, entry);
+                }
+            }
+            int oldestExpired = -1;
+            long oldestElapsed = Long.MAX_VALUE;
+            for (int index = 0; index < entries.length; index++) {
+                long lastAllowed = entries[index].lastAllowedElapsedMs;
+                if (nowElapsedMs < lastAllowed || nowElapsedMs - lastAllowed >= cooldownMs) {
+                    if (lastAllowed < oldestElapsed) {
+                        oldestElapsed = lastAllowed;
+                        oldestExpired = index;
+                    }
+                }
+            }
+            if (oldestExpired >= 0) {
+                return withEntry(oldestExpired, entry);
             }
             int victim = secondaryHash(entry.uid, entry.source) & (BUCKET_SIZE - 1);
             return withEntry(victim, entry);

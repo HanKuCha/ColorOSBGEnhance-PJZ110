@@ -5,7 +5,8 @@ import java.util.Objects;
 
 /** Maps verified HANS kernel types and terminal reasons to stable wake sources. */
 public final class HansWakeSourceClassifier {
-    public static final String MODULE_RECOVERY_REASON = "force";
+    public static final String MODULE_RECOVERY_REASON = "forceUnfreeze";
+    private static final String LEGACY_MODULE_RECOVERY_REASON = "force";
     public static final String MODULE_RECOVERY_COMPONENT = "BgEnhancePolicy";
 
     private HansWakeSourceClassifier() {}
@@ -27,15 +28,22 @@ public final class HansWakeSourceClassifier {
         }
         if (reason == null) return Resolution.failed(Failure.NULL_REASON);
         if (reason.isEmpty()) return Resolution.failed(Failure.EMPTY_REASON);
+        if ("OCDDump:used_class".equals(componentInfo)) {
+            return Resolution.resolved(WakeSource.SYSTEM_SCENE);
+        }
         switch (reason) {
             case "Packet":
                 return Resolution.resolved(WakeSource.PACKET);
             case "Alarm":
             case "Proxy2AlignAlarm":
                 return Resolution.resolved(WakeSource.ALARM);
-            case "AsyncBinder":
             case "AsyncBinderMax":
             case "FullAsyncBinder":
+            case "free_buffer_full":
+            case "disablehans":
+            case "dex2oat":
+                return Resolution.resolved(WakeSource.INTERNAL_OPERATION);
+            case "AsyncBinder":
             case "W_AsyncBinder":
                 return Resolution.resolved(WakeSource.ASYNC_BINDER);
             case "SyncBinder":
@@ -76,6 +84,7 @@ public final class HansWakeSourceClassifier {
             case "traffic":
             case "navigationApp":
             case "TcpRetransmission":
+            case "GpsControl":
                 return Resolution.resolved(WakeSource.CONNECTIVITY);
             case "appSceneChanged":
             case "appZygote":
@@ -87,6 +96,8 @@ public final class HansWakeSourceClassifier {
             case "exitMultiWindowScene":
             case "exitStrictMode":
             case "exitThermal":
+            case "exitWeakSignal":
+            case "FF_smMismatch":
             case "force":
             case "forceUnfreeze":
             case "HansDisabled":
@@ -120,7 +131,10 @@ public final class HansWakeSourceClassifier {
                 || hasNonBlankSuffix(reason, "acquireWL ")
                 || hasNonBlankSuffix(reason, "updateWLWorkSource ")
                 || "disable disab... ".equals(reason)
-                || hasNonBlankSuffix(reason, "disable disab... /");
+                || hasNonBlankSuffix(reason, "disable disab... /")
+                || "disable disable".equals(reason)
+                || "disable disable ".equals(reason)
+                || hasNonBlankSuffix(reason, "disable disable /");
     }
 
     private static boolean hasNonBlankSuffix(String value, String prefix) {
@@ -133,9 +147,19 @@ public final class HansWakeSourceClassifier {
         return false;
     }
 
+    public static boolean isEmergencyKernelRpc(String rpcName) {
+        return "free_buffer_full".equals(rpcName)
+                || "disablehans".equals(rpcName);
+    }
+
+    public static boolean isKernelBootProbe(int targetUid, String rpcName, int code) {
+        return targetUid == -1 && "PKG".equals(rpcName) && code == -99;
+    }
+
     public static boolean isModuleRecovery(String reason, String componentInfo) {
-        return MODULE_RECOVERY_REASON.equals(reason)
-                && MODULE_RECOVERY_COMPONENT.equals(componentInfo);
+        return MODULE_RECOVERY_COMPONENT.equals(componentInfo)
+                && (MODULE_RECOVERY_REASON.equals(reason)
+                        || LEGACY_MODULE_RECOVERY_REASON.equals(reason));
     }
 
     public enum Failure {

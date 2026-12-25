@@ -39,7 +39,11 @@ public final class HansWakeSourceClassifierTest {
         reasons.put("Packet", WakeSource.PACKET);
         reasons.put("Alarm", WakeSource.ALARM);
         reasons.put("Proxy2AlignAlarm", WakeSource.ALARM);
-        reasons.put("AsyncBinderMax", WakeSource.ASYNC_BINDER);
+        reasons.put("AsyncBinder", WakeSource.ASYNC_BINDER);
+        reasons.put("AsyncBinderMax", WakeSource.INTERNAL_OPERATION);
+        reasons.put("FullAsyncBinder", WakeSource.INTERNAL_OPERATION);
+        reasons.put("free_buffer_full", WakeSource.INTERNAL_OPERATION);
+        reasons.put("disablehans", WakeSource.INTERNAL_OPERATION);
         reasons.put("SyncBinder", WakeSource.SYNC_BINDER);
         reasons.put("TransBinder", WakeSource.TRANSACTION_BINDER);
         reasons.put("Signal", WakeSource.SIGNAL);
@@ -55,9 +59,15 @@ public final class HansWakeSourceClassifierTest {
         reasons.put("updateWLWorkSource *job*... /WorkSource{10358}", WakeSource.WAKE_LOCK);
         reasons.put("disable disab... ", WakeSource.WAKE_LOCK);
         reasons.put("disable disab... /WorkSource{10358}", WakeSource.WAKE_LOCK);
+        reasons.put("disable disable", WakeSource.WAKE_LOCK);
+        reasons.put("disable disable ", WakeSource.WAKE_LOCK);
+        reasons.put("disable disable /WorkSource{10358}", WakeSource.WAKE_LOCK);
         reasons.put("MediaUnmute", WakeSource.AUDIO_MEDIA);
         reasons.put("TcpRetransmission", WakeSource.CONNECTIVITY);
+        reasons.put("GpsControl", WakeSource.CONNECTIVITY);
         reasons.put("Watchdog", WakeSource.SYSTEM_SCENE);
+        reasons.put("FF_smMismatch", WakeSource.SYSTEM_SCENE);
+        reasons.put("exitWeakSignal", WakeSource.SYSTEM_SCENE);
         reasons.put("trim", WakeSource.SYSTEM_SCENE);
         reasons.put("User_Moving", WakeSource.SYSTEM_SCENE);
         reasons.put("v1Tov2", WakeSource.SYSTEM_SCENE);
@@ -68,6 +78,8 @@ public final class HansWakeSourceClassifierTest {
             assertResolved(entry.getValue(), HansWakeSourceClassifier.classifyTerminal(
                     entry.getKey(), "component"));
         }
+        assertResolved(WakeSource.SYSTEM_SCENE, HansWakeSourceClassifier.classifyTerminal(
+                "anyReason", "OCDDump:used_class"));
     }
 
     @Test
@@ -85,10 +97,12 @@ public final class HansWakeSourceClassifierTest {
                 "updateWLWorkSource ",
                 "updateWLWorkSource   ",
                 "disable",
-                "disable disable",
+                "disable ",
                 "disable disab...",
                 "disable disab... /",
                 "disable disab... /   ",
+                "disable disable /",
+                "disable disable /   ",
                 "TRIM",
                 " trim"
         };
@@ -103,16 +117,21 @@ public final class HansWakeSourceClassifierTest {
     @Test
     public void moduleRecoveryIsExactAndAlwaysIdentifiable() {
         assertTrue(HansWakeSourceClassifier.isModuleRecovery(
+                "forceUnfreeze", "BgEnhancePolicy"));
+        assertTrue(HansWakeSourceClassifier.isModuleRecovery(
                 "force", "BgEnhancePolicy"));
+        assertResolved(WakeSource.INTERNAL_OPERATION,
+                HansWakeSourceClassifier.classifyTerminal(
+                        "forceUnfreeze", "BgEnhancePolicy"));
         assertResolved(WakeSource.INTERNAL_OPERATION,
                 HansWakeSourceClassifier.classifyTerminal(
                         "force", "BgEnhancePolicy"));
 
         assertFalse(HansWakeSourceClassifier.isModuleRecovery(
-                "force", "bgenhancepolicy"));
+                "forceUnfreeze", "bgenhancepolicy"));
         assertResolved(WakeSource.SYSTEM_SCENE,
                 HansWakeSourceClassifier.classifyTerminal(
-                        "force", "bgenhancepolicy"));
+                        "forceUnfreeze", "bgenhancepolicy"));
     }
 
     @Test

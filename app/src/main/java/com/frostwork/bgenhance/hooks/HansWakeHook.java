@@ -25,6 +25,8 @@ import java.util.Objects;
 /** Controls verified HANS kernel and terminal wake paths without blocking Alarm delivery. */
 public final class HansWakeHook implements FeatureHook {
     private static final String MANAGER_CLASS = "com.android.server.am.OplusHansManager";
+    private static final String SCENE_MANAGER_CLASS =
+            "com.android.server.hans.scene.HansSceneManager";
     private static final String CGROUP_CLASS = "com.android.server.hans.freeze.HansCGroup";
     static final int UNKNOWN_SOURCE_CODE = -1;
 
@@ -33,6 +35,7 @@ public final class HansWakeHook implements FeatureHook {
     private final ElapsedRealtimeClock clock;
     private final WakeDiagnosticsRecorder diagnosticsRecorder;
     private final ThreadLocal<WakeFrame> activeFrame = new ThreadLocal<>();
+    private volatile Object unfreezingHoldValue;
     private volatile boolean active;
 
     public HansWakeHook() {
@@ -83,27 +86,50 @@ public final class HansWakeHook implements FeatureHook {
     @Override
     public String install(ClassLoader loader) {
         active = false;
+        unfreezingHoldValue = null;
         HansRuntime.CapabilityMatrix matrix = HansRuntime.inspect(loader);
-        HansRuntime.Status kernelStatus = matrix.status(HansRuntime.Capability.KERNEL_WAKE_7);
         HansRuntime.Status terminalStatus = matrix.status(HansRuntime.Capability.UNFREEZE_GATE);
-        if (kernelStatus != HansRuntime.Status.AVAILABLE
-                || terminalStatus != HansRuntime.Status.AVAILABLE) {
-            return unavailableStatus(kernelStatus, terminalStatus);
-        }
+        HansRuntime.SceneKernelWakeTarget sceneKernel =
+                HansRuntime.resolveSceneKernelWake(loader);
 
-        Method kernel = matrix.methodOrNull(HansRuntime.Capability.KERNEL_WAKE_7);
         Method terminal = matrix.methodOrNull(HansRuntime.Capability.UNFREEZE_GATE);
-        if (kernel == null
+        if (terminalStatus != HansRuntime.Status.AVAILABLE
                 || terminal == null
-                || !HansRuntime.matches(HansRuntime.Capability.KERNEL_WAKE_7, kernel)
                 || !HansRuntime.matches(HansRuntime.Capability.UNFREEZE_GATE, terminal)) {
-            return "FAILED_FAIL_OPEN:CAPABILITY_METHOD_UNAVAILABLE";
+            HansRuntime.Status kernelStatus = sceneKernel != null
+                    ? HansRuntime.Status.AVAILABLE
+                    : matrix.status(HansRuntime.Capability.KERNEL_WAKE_7);
+            return terminalStatus == HansRuntime.Status.AVAILABLE
+                    ? "FAILED_FAIL_OPEN:CAPABILITY_METHOD_UNAVAILABLE"
+                    : unavailableStatus(kernelStatus, terminalStatus);
         }
 
-        int kernelCount = HookUtils.hookMatching(
-                MANAGER_CLASS, loader, kernel::equals, this::interceptKernel);
-        if (kernelCount != 1) {
-            return hookCountFailure("kernel", kernelCount);
+        boolean usingSceneKernel = sceneKernel != null;
+        if (usingSceneKernel) {
+            unfreezingHoldValue = sceneKernel.holdReturnValue();
+            int sceneCount = HookUtils.hookMatching(
+                    SCENE_MANAGER_CLASS,
+                    loader,
+                    sceneKernel.method()::equals,
+                    this::interceptSceneKernel);
+            if (sceneCount != 1) {
+                return hookCountFailure("scene_kernel", sceneCount);
+            }
+        } else {
+            HansRuntime.Status kernelStatus = matrix.status(HansRuntime.Capability.KERNEL_WAKE_7);
+            if (kernelStatus != HansRuntime.Status.AVAILABLE) {
+                return unavailableStatus(kernelStatus, terminalStatus);
+            }
+            Method kernel = matrix.methodOrNull(HansRuntime.Capability.KERNEL_WAKE_7);
+            if (kernel == null
+                    || !HansRuntime.matches(HansRuntime.Capability.KERNEL_WAKE_7, kernel)) {
+                return "FAILED_FAIL_OPEN:CAPABILITY_METHOD_UNAVAILABLE";
+            }
+            int kernelCount = HookUtils.hookMatching(
+                    MANAGER_CLASS, loader, kernel::equals, this::interceptKernel);
+            if (kernelCount != 1) {
+                return hookCountFailure("kernel", kernelCount);
+            }
         }
 
         int terminalCount = HookUtils.hookMatching(
@@ -113,19 +139,103 @@ public final class HansWakeHook implements FeatureHook {
                     + hookCountDetail("terminal", terminalCount);
         }
         active = true;
-        return "INSTALLED:kernel=1,terminal=1";
+        return usingSceneKernel
+                ? "INSTALLED:scene_kernel=1,terminal=1"
+                : "INSTALLED:kernel=1,terminal=1";
+    }
+
+    /**
+     * Primary kernel wake gate on ColorOS 16 & 17: intercepts
+     * {@code HansSceneManager.unfreezeForKernel(OplusHansPackage, int, String, String)}
+     * after ColorOS has resolved isolated UIDs to their host {@code OplusHansPackage},
+     * filtered out boot probes/non-frozen apps, and handled emergency daemon commands.
+     */
+    Object interceptSceneKernel(XposedInterface.Chain chain) throws Throwable {
+        if (!active) return chain.proceed();
+        Object reasonValue = HookUtils.objectArg(chain, 2);
+        Object componentValue = HookUtils.objectArg(chain, 3);
+        if ((reasonValue != null && !(reasonValue instanceof String))
+                || (componentValue != null && !(componentValue instanceof String))) {
+            recordUnparsedArguments();
+            return chain.proceed();
+        }
+        String reason = reasonValue instanceof String ? (String) reasonValue : null;
+        String component = componentValue instanceof String ? (String) componentValue : null;
+        if (HansWakeSourceClassifier.isModuleRecovery(reason, component)) {
+            return chain.proceed();
+        }
+
+        HansObjectAdapter.Resolution objectResolution;
+        try {
+            objectResolution = HansObjectAdapter.resolve(HookUtils.objectArg(chain, 0));
+        } catch (Throwable error) {
+            recordUnparsedArguments();
+            return chain.proceed();
+        }
+        if (!objectResolution.isResolved()) {
+            recordUnparsedArguments();
+            return chain.proceed();
+        }
+
+        HansObjectAdapter.Target target = objectResolution.targetOrNull();
+        if (!target.frozen()) return chain.proceed();
+
+        HansWakeSourceClassifier.Resolution classified;
+        try {
+            classified = HansWakeSourceClassifier.classifyTerminal(reason, component);
+        } catch (Throwable error) {
+            recordFailure(terminalEvent(target, null, reason));
+            return proceedWithinFrame(chain, WakeFrame.unknownKernel(target.uid()));
+        }
+        if (!classified.isResolved()) {
+            recordFailure(terminalEvent(target, null, reason));
+            return proceedWithinFrame(chain, WakeFrame.unknownKernel(target.uid()));
+        }
+
+        WakeSource source = classified.sourceOrNull();
+        if (source == WakeSource.INTERNAL_OPERATION || source == WakeSource.ALARM) {
+            return chain.proceed();
+        }
+
+        HookEvent event = terminalEvent(target, source, reason);
+        RuntimeResult result = evaluate(
+                new ResidencyTarget(
+                        target.packageName(),
+                        target.uid(),
+                        ResidencyTarget.UNKNOWN_PID),
+                source,
+                event);
+        if (result.blocksWake()) {
+            Object hold = unfreezingHoldValue;
+            if (hold != null) return hold;
+        }
+
+        return proceedWithinFrame(chain, new WakeFrame(target.uid(), source, false));
+    }
+
+    void setUnfreezingHoldValueForTests(Object holdValue) {
+        this.unfreezingHoldValue = holdValue;
     }
 
     Object interceptKernel(XposedInterface.Chain chain) throws Throwable {
         if (!active) return chain.proceed();
         Object typeValue = HookUtils.objectArg(chain, 0);
         Object targetUidValue = HookUtils.objectArg(chain, 4);
+        Object rpcNameValue = HookUtils.objectArg(chain, 5);
+        String rpcName = rpcNameValue instanceof String ? (String) rpcNameValue : null;
+        int code = HookUtils.intArg(chain, 6, 0);
+        if (HansWakeSourceClassifier.isEmergencyKernelRpc(rpcName)) {
+            return chain.proceed();
+        }
         if (!(typeValue instanceof Number) || !(targetUidValue instanceof Number)) {
             recordUnparsedArguments();
             return chain.proceed();
         }
         int type = HookUtils.intArg(chain, 0, UNKNOWN_SOURCE_CODE);
         int targetUid = HookUtils.intArg(chain, 4, ResidencyTarget.UNKNOWN_UID);
+        if (HansWakeSourceClassifier.isKernelBootProbe(targetUid, rpcName, code)) {
+            return chain.proceed();
+        }
         HansWakeSourceClassifier.Resolution classified;
         try {
             classified = HansWakeSourceClassifier.classifyKernel(type);
