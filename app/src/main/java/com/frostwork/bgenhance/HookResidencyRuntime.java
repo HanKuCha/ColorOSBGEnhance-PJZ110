@@ -112,10 +112,11 @@ public final class HookResidencyRuntime {
 
     private static volatile RetryingRegistration HOST_INITIALIZATION =
             createHostInitialization(IDENTITY_EXECUTOR);
-    private static final ResidencyDecisionEngine FAIL_OPEN_ENGINE =
+    private static volatile ResidencyDecisionEngine sCachedFailOpenEngine =
             new ResidencyDecisionEngine(
                     RuntimeConfigSnapshot.unavailable(0L),
-                    ResidencyIdentityIndex.invalidated());
+                    ResidencyIdentityIndex.invalidated(),
+                    0L);
     private static final BroadcastReceiver PACKAGE_CHANGE_RECEIVER = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -184,6 +185,10 @@ public final class HookResidencyRuntime {
             sRegisteredHostContext = null;
             sPackageManager = null;
             sPackageUidSource = null;
+            sCachedFailOpenEngine = new ResidencyDecisionEngine(
+                    RuntimeConfigSnapshot.unavailable(0L),
+                    ResidencyIdentityIndex.invalidated(),
+                    0L);
             sShutdown = false;
         }
     }
@@ -201,14 +206,14 @@ public final class HookResidencyRuntime {
 
     private static void initializeHost(Context host) {
         synchronized (HOST_STATE_LOCK) {
-            if (sShutdown) return;
+            if (sShutdown || sRegisteredHostContext != null) return;
             attachPackageUidSource(host);
             try {
                 registerPackageReceiver(host);
                 sRegisteredHostContext = host;
             } catch (RuntimeException error) {
                 unregisterPackageReceiver(host);
-                sRegisteredHostContext = null;
+                if (sRegisteredHostContext == host) sRegisteredHostContext = null;
                 sPackageManager = null;
                 sPackageUidSource = null;
                 CONTROLLER.clearPackageUidSource();
@@ -385,8 +390,24 @@ public final class HookResidencyRuntime {
         if (!config.available()
                 || !runtime.snapshot().available()
                 || config.snapshot() != runtime.snapshot()) {
-            return FAIL_OPEN_ENGINE;
+            return failOpenEngine(
+                    config.snapshot().configRevision(), runtime.generation());
         }
         return runtime.decisionEngine();
+    }
+
+    private static ResidencyDecisionEngine failOpenEngine(
+            long configRevision, long generation) {
+        ResidencyDecisionEngine cached = sCachedFailOpenEngine;
+        if (cached.snapshot().configRevision() == configRevision
+                && cached.identityGeneration() == generation) {
+            return cached;
+        }
+        ResidencyDecisionEngine created = new ResidencyDecisionEngine(
+                RuntimeConfigSnapshot.unavailable(configRevision),
+                ResidencyIdentityIndex.invalidated(),
+                generation);
+        sCachedFailOpenEngine = created;
+        return created;
     }
 }

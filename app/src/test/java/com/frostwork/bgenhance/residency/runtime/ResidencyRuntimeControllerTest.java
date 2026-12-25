@@ -246,6 +246,42 @@ public final class ResidencyRuntimeControllerTest {
     }
 
     @Test
+    public void staleRetryCallbackDoesNotClearNewerActiveRetryHandle() {
+        QueuedExecutor executor = new QueuedExecutor();
+        List<Runnable> rawTasks = new ArrayList<>();
+        List<AtomicBoolean> cancelledFlags = new ArrayList<>();
+        ResidencyRuntimeController.RetryScheduler rawScheduler = (command, delayMs) -> {
+            rawTasks.add(command);
+            AtomicBoolean cancelled = new AtomicBoolean();
+            cancelledFlags.add(cancelled);
+            return () -> cancelled.set(true);
+        };
+        ResidencyRuntimeController controller = new ResidencyRuntimeController(
+                executor, Runnable::run, rawScheduler);
+        controller.setPackageUidSource(source(packageName -> {
+            throw new SecurityException("temporarily unavailable");
+        }));
+
+        controller.updateConfig(snapshot(1L, 5L, true));
+        executor.runNext();
+        assertEquals(1, rawTasks.size());
+
+        controller.updateConfig(snapshot(2L, 6L, true));
+        executor.runNext();
+        assertEquals(2, rawTasks.size());
+        assertTrue(cancelledFlags.get(0).get());
+        assertFalse(cancelledFlags.get(1).get());
+
+        // Simulate stale first timer firing concurrently after the second timer was scheduled.
+        rawTasks.get(0).run();
+        assertFalse(cancelledFlags.get(1).get());
+
+        // Shutdown must still hold and cancel the second retry handle.
+        controller.shutdown();
+        assertTrue(cancelledFlags.get(1).get());
+    }
+
+    @Test
     public void packageInvalidationFailsOpenBeforeRebuildingNewAppId() {
         QueuedExecutor executor = new QueuedExecutor();
         ResidencyRuntimeController controller = new ResidencyRuntimeController(executor);

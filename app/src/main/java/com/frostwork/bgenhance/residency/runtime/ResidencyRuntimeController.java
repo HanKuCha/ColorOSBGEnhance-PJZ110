@@ -16,6 +16,7 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -28,14 +29,9 @@ public final class ResidencyRuntimeController {
             new StaleIdentityBuildException();
     private static final RetryScheduler NO_RETRY_SCHEDULER =
             (command, delayMs) -> null;
-    private static final Executor DEFAULT_LISTENER_EXECUTOR =
-            Executors.newSingleThreadExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "BgEnhanceRuntimeObserver");
-        thread.setDaemon(true);
-        return thread;
-    });
     private final Executor identityExecutor;
-    private final Executor listenerExecutor;
+    private final Executor externalListenerExecutor;
+    private ExecutorService ownedListenerExecutor;
     private final RetryScheduler retryScheduler;
     private final CopyOnWriteArrayList<ListenerRegistration> stateListeners =
             new CopyOnWriteArrayList<>();
@@ -54,12 +50,12 @@ public final class ResidencyRuntimeController {
     private volatile boolean closed;
 
     public ResidencyRuntimeController(Executor identityExecutor) {
-        this(identityExecutor, DEFAULT_LISTENER_EXECUTOR, NO_RETRY_SCHEDULER);
+        this(identityExecutor, null, NO_RETRY_SCHEDULER, true);
     }
 
     public ResidencyRuntimeController(
             Executor identityExecutor, RetryScheduler retryScheduler) {
-        this(identityExecutor, DEFAULT_LISTENER_EXECUTOR, retryScheduler);
+        this(identityExecutor, null, retryScheduler, true);
     }
 
     ResidencyRuntimeController(Executor identityExecutor, Executor listenerExecutor) {
@@ -70,8 +66,21 @@ public final class ResidencyRuntimeController {
             Executor identityExecutor,
             Executor listenerExecutor,
             RetryScheduler retryScheduler) {
+        this(identityExecutor,
+                Objects.requireNonNull(listenerExecutor, "listenerExecutor"),
+                retryScheduler,
+                false);
+    }
+
+    private ResidencyRuntimeController(
+            Executor identityExecutor,
+            Executor externalListenerExecutor,
+            RetryScheduler retryScheduler,
+            boolean allowOwnedListenerExecutor) {
         this.identityExecutor = Objects.requireNonNull(identityExecutor, "identityExecutor");
-        this.listenerExecutor = Objects.requireNonNull(listenerExecutor, "listenerExecutor");
+        this.externalListenerExecutor = allowOwnedListenerExecutor
+                ? externalListenerExecutor
+                : Objects.requireNonNull(externalListenerExecutor, "listenerExecutor");
         this.retryScheduler = Objects.requireNonNull(retryScheduler, "retryScheduler");
     }
 
@@ -107,11 +116,17 @@ public final class ResidencyRuntimeController {
         cancelIdentityRetry(true);
         packageUidSource = null;
         long token = generation.incrementAndGet();
+        ExecutorService executorToShutdown;
         synchronized (listenerLock) {
             for (ListenerRegistration registration : stateListeners) {
                 registration.deactivate();
             }
             stateListeners.clear();
+            executorToShutdown = ownedListenerExecutor;
+            ownedListenerExecutor = null;
+        }
+        if (executorToShutdown != null) {
+            executorToShutdown.shutdownNow();
         }
         state.set(new ResidencyRuntimeState(
                 RuntimeConfigSnapshot.unavailable(0L),
@@ -301,7 +316,6 @@ public final class ResidencyRuntimeController {
             RuntimeConfigSnapshot snapshot,
             PackageUidSource source,
             long failedToken) {
-        pendingIdentityRetry = null;
         if (closed) return;
         ResidencyRuntimeState current = state.get();
         if (generation.get() != failedToken
@@ -310,6 +324,7 @@ public final class ResidencyRuntimeController {
                 || current.status() != ResidencyRuntimeState.Status.IDENTITY_REBUILD_FAILED) {
             return;
         }
+        pendingIdentityRetry = null;
         long token = generation.incrementAndGet();
         rebuild(snapshot, token);
     }
@@ -366,10 +381,27 @@ public final class ResidencyRuntimeController {
     private void dispatch(
             ListenerRegistration registration, ResidencyRuntimeState next) {
         if (closed) return;
+        Executor target = listenerExecutorForDispatch();
+        if (target == null) return;
         try {
-            listenerExecutor.execute(() -> registration.deliver(next));
+            target.execute(() -> registration.deliver(next));
         } catch (Throwable ignored) {
             // Runtime publication remains valid even when observer dispatch is unavailable.
+        }
+    }
+
+    private Executor listenerExecutorForDispatch() {
+        if (externalListenerExecutor != null) return externalListenerExecutor;
+        synchronized (listenerLock) {
+            if (closed) return null;
+            if (ownedListenerExecutor == null) {
+                ownedListenerExecutor = Executors.newSingleThreadExecutor(runnable -> {
+                    Thread thread = new Thread(runnable, "BgEnhanceRuntimeObserver");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+            }
+            return ownedListenerExecutor;
         }
     }
 

@@ -133,10 +133,15 @@ public final class HookRuntimeShutdownTest {
             }
         };
 
+        Field lockField = HookResidencyRuntime.class
+                .getDeclaredField("HOST_STATE_LOCK");
+        lockField.setAccessible(true);
         Field registeredHost = HookResidencyRuntime.class
                 .getDeclaredField("sRegisteredHostContext");
         registeredHost.setAccessible(true);
-        registeredHost.set(null, trackingContext);
+        synchronized (lockField.get(null)) {
+            registeredHost.set(null, trackingContext);
+        }
 
         HookResidencyRuntime.shutdown();
 
@@ -151,6 +156,25 @@ public final class HookRuntimeShutdownTest {
         receiver.onReceive(trackingContext, new Intent("android.intent.action.USER_ADDED"));
         HookResidencyRuntime.attach(trackingContext);
         assertEquals(1, unregistered.get());
+    }
+
+    @Test
+    public void hookResidencyRuntimeFailOpenStampsCurrentGeneration() {
+        HookResidencyRuntime.shutdown();
+        long shutdownGeneration = HookResidencyRuntime.state().generation();
+        assertTrue(shutdownGeneration > 0L);
+
+        com.frostwork.bgenhance.residency.decision.RefreezeDecision decision =
+                HookResidencyRuntime.decideRefreeze(
+                        new com.frostwork.bgenhance.residency.decision.RefreezeContext(
+                                new com.frostwork.bgenhance.residency.runtime.ResidencyTarget(
+                                        "com.example.target", 10_501, -1),
+                                com.frostwork.bgenhance.residency.model.WakeSource.PACKET));
+
+        assertEquals(shutdownGeneration, decision.trace().identityGeneration());
+        assertEquals(
+                com.frostwork.bgenhance.residency.decision.DecisionDisposition.FAIL_OPEN,
+                decision.trace().disposition());
     }
 
     private static XposedModule fakeModule(SharedPreferences preferences) {
