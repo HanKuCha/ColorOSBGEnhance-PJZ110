@@ -2,6 +2,7 @@ package com.frostwork.bgenhance.hooks;
 
 import com.frostwork.bgenhance.FeatureHook;
 import com.frostwork.bgenhance.FeatureIds;
+import com.frostwork.bgenhance.HookDiagnostics;
 import com.frostwork.bgenhance.HookEvent;
 import com.frostwork.bgenhance.HookResidencyRuntime;
 import com.frostwork.bgenhance.HookTargetIds;
@@ -15,31 +16,66 @@ import java.lang.reflect.Method;
 
 public final class OguardForceStopHook implements FeatureHook {
     private static final String CLASS_NAME = "com.android.server.hans.oguard.policy.AppPowerPolicy";
+    private volatile boolean active;
 
     @Override public String hookTargetId() { return HookTargetIds.OGUARD_FORCE_STOP; }
     @Override public String prefKey() { return ModuleSettings.KEY_OGUARD_FORCE_STOP; }
 
     @Override
     public String install(ClassLoader loader) {
+        active = false;
         int count = HookUtils.hookMatching(CLASS_NAME, loader, this::isTarget, chain -> {
-            int uid = HookUtils.intArg(chain, 0, -1);
-            String pkg = HookUtils.stringArg(chain, 1);
-            String reason = HookUtils.stringArg(chain, 2);
+            if (!active) return chain.proceed();
+            int uid = -1;
+            String pkg = "";
+            String reason = "";
+            KillDecision decision;
+            try {
+                uid = HookUtils.intArg(chain, 0, -1);
+                pkg = HookUtils.stringArg(chain, 1);
+                reason = HookUtils.stringArg(chain, 2);
+                decision = HookResidencyRuntime.decideKill(
+                        new KillContext(
+                                OguardTargetAdapter.from(pkg, uid),
+                                KillContext.Path.OGUARD_FORCE_STOP,
+                                FeatureIds.OGUARD_FORCE_STOP,
+                                HookTargetIds.OGUARD_FORCE_STOP),
+                        prefKey(),
+                        ModuleSettings.defaultFor(prefKey()));
+            } catch (Throwable error) {
+                recordFailOpen(uid, pkg, reason);
+                return chain.proceed();
+            }
+            if (decision == null) {
+                recordFailOpen(uid, pkg, reason);
+                return chain.proceed();
+            }
             HookEvent event = new HookEvent(
                     FeatureIds.OGUARD_FORCE_STOP, 502, uid, pkg, pkg, reason);
-            KillDecision decision = HookResidencyRuntime.decideKill(
-                    new KillContext(
-                            OguardTargetAdapter.from(pkg, uid),
-                            KillContext.Path.OGUARD_FORCE_STOP,
-                            FeatureIds.OGUARD_FORCE_STOP,
-                            HookTargetIds.OGUARD_FORCE_STOP),
-                    prefKey(),
-                    ModuleSettings.defaultFor(prefKey()));
-            ResidencyDecisionReporter.recordKill(event, decision);
+            ResidencyDecisionReporter.recordKillFromLockedPath(event, decision);
             if (decision.blocksAction()) return true;
             return chain.proceed();
         });
-        return status(count);
+        String result = status(count);
+        if (result.startsWith("INSTALLED")) {
+            active = true;
+        }
+        return result;
+    }
+
+    @Override
+    public void shutdown() {
+        active = false;
+    }
+
+    private static void recordFailOpen(int uid, String pkg, String reason) {
+        try {
+            HookDiagnostics.recordEventFromLockedPath(
+                    new HookEvent(FeatureIds.OGUARD_FORCE_STOP, 502, uid, pkg, pkg, reason),
+                    "fail_open");
+        } catch (Throwable ignored) {
+            // Diagnostics must never alter OGuard policy execution.
+        }
     }
 
     private boolean isTarget(Method method) {
