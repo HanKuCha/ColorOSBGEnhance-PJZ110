@@ -6,29 +6,34 @@ import com.frostwork.bgenhance.FeatureIds;
 import com.frostwork.bgenhance.HookDiagnostics;
 import com.frostwork.bgenhance.HookTargetIds;
 import com.frostwork.bgenhance.HookUtils;
-import com.frostwork.bgenhance.ModuleLog;
 import java.lang.reflect.Method;
 
 public final class NirvanaHook implements FeatureHook {
     private static final String CLASS_NAME = "com.android.server.am.OplusOsenseKillAction";
+    private volatile boolean active;
 
     @Override public String hookTargetId() { return HookTargetIds.OSENSE_GROUP_CLEAN; }
     @Override public String prefKey() { return ""; }
 
     @Override
     public String install(ClassLoader loader) {
+        active = false;
         int count = HookUtils.hookMatching(CLASS_NAME, loader, this::isTarget, chain -> {
+            if (!active) return chain.proceed();
             Object value = HookUtils.objectArg(chain, 0);
-            Mapping mapping = recordInvocation(value, (target, parsed, identity, error) ->
-                    HookDiagnostics.recordRawHookHit(
-                            target, parsed, identity, error));
-            if (mapping == null) return chain.proceed();
-            String scene = ((Bundle) value).getString("scene", "");
-            ModuleLog.d("osense scene request feature=" + mapping.featureId
-                    + " code=" + mapping.code + " scene=" + scene);
+            recordInvocation(value, HookDiagnostics::recordRawHookHit);
             return chain.proceed();
         });
-        return status(count);
+        String result = status(count);
+        if (result.startsWith("INSTALLED")) {
+            active = true;
+        }
+        return result;
+    }
+
+    @Override
+    public void shutdown() {
+        active = false;
     }
 
     private boolean isTarget(Method method) {
@@ -39,6 +44,14 @@ public final class NirvanaHook implements FeatureHook {
 
     static Mapping recordInvocation(Object value, RawHitRecorder recorder) {
         boolean parsed = value instanceof Bundle;
+        Object scene = null;
+        if (parsed) {
+            try {
+                scene = ((Bundle) value).get("scene");
+            } catch (Throwable error) {
+                parsed = false;
+            }
+        }
         try {
             recorder.record(
                     HookTargetIds.OSENSE_GROUP_CLEAN,
@@ -49,13 +62,14 @@ public final class NirvanaHook implements FeatureHook {
             // Diagnostics must never change the vendor scene decision.
         }
         if (!parsed) return null;
-        Object scene = ((Bundle) value).get("scene");
         return scene instanceof String ? map((String) scene) : null;
     }
 
     private static Mapping map(String scene) {
         if ("NirvanaLowFree".equals(scene))
             return new Mapping(FeatureIds.NIRVANA, 1026);
+        if ("NirvanaEnhancedLowFree".equals(scene))
+            return new Mapping(FeatureIds.NIRVANA, 1033);
         if ("CamLowFree".equals(scene))
             return new Mapping(FeatureIds.CAMERA_LOW_FREE, 1028);
         if ("GameLowFree".equals(scene))

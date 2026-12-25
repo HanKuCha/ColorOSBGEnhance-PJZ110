@@ -8,6 +8,7 @@ public enum OsenseProcessIdentityFailure {
     INVALID_UID,
     INVALID_PID,
     INVALID_PROCESS_NAME,
+    PROCESS_GONE,
     INCOMPLETE_PACKAGE_IDENTITY,
     PACKAGE_NAME_CONFLICT
 }

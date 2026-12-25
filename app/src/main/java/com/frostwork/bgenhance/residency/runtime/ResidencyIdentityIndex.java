@@ -63,6 +63,21 @@ public final class ResidencyIdentityIndex {
                 Collections.emptyMap());
     }
 
+    /** Returns the verified full UID for (packageName, userId), or UNKNOWN_UID if unindexed. */
+    public int verifiedUidFor(String packageName, int userId) {
+        if (packageName == null || packageName.isEmpty() || userId < 0) {
+            return ResidencyTarget.UNKNOWN_UID;
+        }
+        Integer uid = instanceUids.get(new AppInstanceKey(packageName, userId));
+        if (uid != null) return uid.intValue();
+        Integer appId = packageAppIds.get(packageName);
+        if (appId == null) return ResidencyTarget.UNKNOWN_UID;
+        int candidateUid = userId * PER_USER_RANGE + appId;
+        Set<String> pkgs = uidPackages.get(candidateUid);
+        if (pkgs != null && pkgs.contains(packageName)) return candidateUid;
+        return ResidencyTarget.UNKNOWN_UID;
+    }
+
     public static ResidencyIdentityIndex build(
             RuntimeConfigSnapshot snapshot,
             Map<String, Integer> packageUids) {

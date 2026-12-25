@@ -14,6 +14,10 @@ public final class OsenseKillContextAdapterTest {
     public void mapsKnownScenesToTheirExistingFeatureGates() {
         assertSpecific(3, "NirvanaLowFree", 1026,
                 FeatureIds.NIRVANA, ModuleSettings.KEY_NIRVANA);
+        assertSpecific(10, "NirvanaEnhancedLowFree", 1033,
+                FeatureIds.NIRVANA, ModuleSettings.KEY_NIRVANA);
+        assertSpecific(10, "NirvanaEnhancedLowFree", 1024,
+                FeatureIds.NIRVANA, ModuleSettings.KEY_NIRVANA);
         assertSpecific(3, "CamLowFree", 1028,
                 FeatureIds.CAMERA_LOW_FREE, ModuleSettings.KEY_CAMERA_LOW_FREE);
         assertSpecific(3, "GameLowFree", 1029,
@@ -55,8 +59,10 @@ public final class OsenseKillContextAdapterTest {
                 new ContextFixture(1, "LowMem"), 1028);
         assertFailure(OsenseKillContextAdapter.Failure.CONTEXT_MISMATCH,
                 new ContextFixture(1, "CamLowFree"), 1024);
-        assertFailure(OsenseKillContextAdapter.Failure.INVALID_CONTEXT_TYPE,
+        assertFailure(OsenseKillContextAdapter.Failure.CONTEXT_MISMATCH,
                 new ContextFixture(10, "future"), 1024);
+        assertFailure(OsenseKillContextAdapter.Failure.INVALID_CONTEXT_TYPE,
+                new ContextFixture(11, "future"), 1024);
         assertFailure(OsenseKillContextAdapter.Failure.ACCESSOR_MISSING,
                 new MissingSceneFixture(), 1024);
     }

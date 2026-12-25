@@ -2,6 +2,7 @@ package com.frostwork.bgenhance.hooks.osense;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -10,6 +11,10 @@ import java.util.concurrent.ConcurrentMap;
  * Reflection metadata is cached per runtime class; resolution performs no external lookup or I/O.
  */
 public final class OsenseProcessIdentityAdapter {
+    private static final int PER_USER_RANGE = 100_000;
+    private static final int FIRST_APP_ZYGOTE_ISOLATED_APP_ID = 90_000;
+    private static final int LAST_ISOLATED_APP_ID = 99_999;
+    private static final int MAX_CACHE_ENTRIES = 64;
     private static final AccessorCache<ProcessInfoAccessors> PROCESS_INFO_ACCESSORS =
             new AccessorCache<>(ProcessInfoAccessors::create);
     private static final AccessorCache<GroupAccessors> GROUP_ACCESSORS =
@@ -63,7 +68,10 @@ public final class OsenseProcessIdentityAdapter {
 
             Object group = processAccessors.group.get(processInfo);
             Object processRecord = processAccessors.processRecord.get(processInfo);
-            if (group == null || processRecord == null) {
+            if (processRecord == null) {
+                return unresolved(OsenseProcessIdentityFailure.PROCESS_GONE);
+            }
+            if (group == null) {
                 return unresolved(OsenseProcessIdentityFailure.INCOMPLETE_PACKAGE_IDENTITY);
             }
 
@@ -98,11 +106,27 @@ public final class OsenseProcessIdentityAdapter {
                 return unresolved(OsenseProcessIdentityFailure.PACKAGE_NAME_CONFLICT);
             }
 
+            int resolvedUid = uid;
+            if (isIsolatedUid(uid) && applicationInfoSet.accessors.uid != null) {
+                int hostUid = applicationInfoSet.accessors.uid.getInt(applicationInfo);
+                if (hostUid >= 0
+                        && !isIsolatedUid(hostUid)
+                        && hostUid / PER_USER_RANGE == uid / PER_USER_RANGE) {
+                    resolvedUid = hostUid;
+                }
+            }
+
             return OsenseProcessIdentityResolution.resolved(new OsenseProcessIdentity(
-                    uid, pid, (String) processNameValue, groupPackageName));
-        } catch (ReflectiveOperationException | RuntimeException error) {
+                    resolvedUid, pid, (String) processNameValue, groupPackageName));
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException error) {
             return unresolved(OsenseProcessIdentityFailure.REFLECTION_FAILED);
         }
+    }
+
+    private static boolean isIsolatedUid(int uid) {
+        if (uid < 0) return false;
+        int appId = uid % PER_USER_RANGE;
+        return appId >= FIRST_APP_ZYGOTE_ISOLATED_APP_ID && appId <= LAST_ISOLATED_APP_ID;
     }
 
     private static boolean isNonBlank(String value) {
@@ -122,15 +146,18 @@ public final class OsenseProcessIdentityAdapter {
             return AccessorSet.ready(factory.create(type));
         } catch (NoSuchFieldException | NoSuchMethodException missing) {
             return AccessorSet.failed(OsenseProcessIdentityFailure.ACCESSOR_MISSING);
-        } catch (RuntimeException reflectionFailure) {
+        } catch (LinkageError | RuntimeException reflectionFailure) {
             return AccessorSet.failed(OsenseProcessIdentityFailure.REFLECTION_FAILED);
         }
     }
 
-    private static Field findField(Class<?> type, String name) throws NoSuchFieldException {
+    private static Field findField(Class<?> type, String name, Class<?> expectedType)
+            throws NoSuchFieldException {
         for (Class<?> current = type; current != null; current = current.getSuperclass()) {
             try {
                 Field field = current.getDeclaredField(name);
+                if (Modifier.isStatic(field.getModifiers())) continue;
+                if (expectedType != null && field.getType() != expectedType) continue;
                 field.setAccessible(true);
                 return field;
             } catch (NoSuchFieldException ignored) {
@@ -140,10 +167,23 @@ public final class OsenseProcessIdentityAdapter {
         throw new NoSuchFieldException(type.getName() + '#' + name);
     }
 
-    private static Method findMethod(Class<?> type, String name) throws NoSuchMethodException {
+    private static Field findOptionalField(Class<?> type, String name, Class<?> expectedType) {
+        try {
+            return findField(type, name, expectedType);
+        } catch (NoSuchFieldException ignored) {
+            return null;
+        }
+    }
+
+    private static Method findMethod(Class<?> type, String name, Class<?> expectedReturnType)
+            throws NoSuchMethodException {
         for (Class<?> current = type; current != null; current = current.getSuperclass()) {
             try {
                 Method method = current.getDeclaredMethod(name);
+                if (Modifier.isStatic(method.getModifiers())) continue;
+                if (expectedReturnType != null && method.getReturnType() != expectedReturnType) {
+                    continue;
+                }
                 method.setAccessible(true);
                 return method;
             } catch (NoSuchMethodException ignored) {
@@ -174,13 +214,19 @@ public final class OsenseProcessIdentityAdapter {
                     current = current.getSuperclass()) {
                 AccessorSet<T> inherited = values.get(current);
                 if (inherited != null && inherited.isReady()) {
-                    AccessorSet<T> raced = values.putIfAbsent(type, inherited);
-                    return raced != null ? raced : inherited;
+                    if (values.size() < MAX_CACHE_ENTRIES) {
+                        AccessorSet<T> raced = values.putIfAbsent(type, inherited);
+                        return raced != null ? raced : inherited;
+                    }
+                    return inherited;
                 }
             }
             AccessorSet<T> loaded = load(type, factory);
-            AccessorSet<T> raced = values.putIfAbsent(type, loaded);
-            return raced != null ? raced : loaded;
+            if (values.size() < MAX_CACHE_ENTRIES) {
+                AccessorSet<T> raced = values.putIfAbsent(type, loaded);
+                return raced != null ? raced : loaded;
+            }
+            return loaded;
         }
     }
 
@@ -225,11 +271,11 @@ public final class OsenseProcessIdentityAdapter {
         static ProcessInfoAccessors create(Class<?> type)
                 throws NoSuchFieldException, NoSuchMethodException {
             return new ProcessInfoAccessors(
-                    findField(type, "mUid"),
-                    findField(type, "mPid"),
-                    findMethod(type, "getProcessName"),
-                    findField(type, "mGroup"),
-                    findField(type, "mToBeKill"));
+                    findField(type, "mUid", int.class),
+                    findField(type, "mPid", int.class),
+                    findMethod(type, "getProcessName", String.class),
+                    findField(type, "mGroup", null),
+                    findField(type, "mToBeKill", null));
         }
     }
 
@@ -241,7 +287,7 @@ public final class OsenseProcessIdentityAdapter {
         }
 
         static GroupAccessors create(Class<?> type) throws NoSuchFieldException {
-            return new GroupAccessors(findField(type, "mPackageName"));
+            return new GroupAccessors(findField(type, "mPackageName", String.class));
         }
     }
 
@@ -253,19 +299,23 @@ public final class OsenseProcessIdentityAdapter {
         }
 
         static ProcessRecordAccessors create(Class<?> type) throws NoSuchFieldException {
-            return new ProcessRecordAccessors(findField(type, "info"));
+            return new ProcessRecordAccessors(findField(type, "info", null));
         }
     }
 
     private static final class ApplicationInfoAccessors {
         private final Field packageName;
+        private final Field uid;
 
-        private ApplicationInfoAccessors(Field packageName) {
+        private ApplicationInfoAccessors(Field packageName, Field uid) {
             this.packageName = packageName;
+            this.uid = uid;
         }
 
         static ApplicationInfoAccessors create(Class<?> type) throws NoSuchFieldException {
-            return new ApplicationInfoAccessors(findField(type, "packageName"));
+            return new ApplicationInfoAccessors(
+                    findField(type, "packageName", String.class),
+                    findOptionalField(type, "uid", int.class));
         }
     }
 }

@@ -32,6 +32,7 @@ import com.frostwork.bgenhance.residency.runtime.ResidencyIdentityIndex;
 import com.frostwork.bgenhance.residency.runtime.ResidencyPackageChangeFilter;
 import com.frostwork.bgenhance.residency.runtime.ResidencyRuntimeController;
 import com.frostwork.bgenhance.residency.runtime.ResidencyRuntimeState;
+import com.frostwork.bgenhance.residency.runtime.ResidencyTarget;
 import com.frostwork.bgenhance.residency.runtime.RuntimeConfigSnapshot;
 import java.util.Collections;
 import java.util.Objects;
@@ -337,6 +338,20 @@ public final class HookResidencyRuntime {
     }
 
     public static ResidencyRuntimeState state() { return CONTROLLER.state(); }
+
+    /** Lock-free fast check for whether the master switch is active in the current snapshot. */
+    public static boolean isMasterEnabled() {
+        if (sShutdown) return false;
+        HookRuntimeConfigState config = HookConfig.state();
+        return config.available() && config.snapshot().masterEnabled();
+    }
+
+    /** Lock-free lookup of a verified full UID for (packageName, userId) from the identity index. */
+    public static int lookupVerifiedUid(String packageName, int userId) {
+        if (sShutdown) return ResidencyTarget.UNKNOWN_UID;
+        ResidencyRuntimeState runtime = CONTROLLER.state();
+        return runtime.identityIndex().verifiedUidFor(packageName, userId);
+    }
 
     /** Performs a fresh full-UID ownership check from a dedicated background worker. */
     public static Set<String> findPackagesForUidForRecovery(int uid) {

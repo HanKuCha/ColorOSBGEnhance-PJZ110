@@ -114,6 +114,30 @@ public final class OsenseProcessIdentityAdapterTest {
     }
 
     @Test
+    public void resolvesHostAppUidForIsolatedProcessUsingApplicationInfoUid() {
+        ProcessInfoWithUidFixture fixture = new ProcessInfoWithUidFixture(
+                99_042, PID, PROCESS_NAME, PACKAGE_NAME, PACKAGE_NAME, UID);
+
+        OsenseProcessIdentityResolution resolution =
+                OsenseProcessIdentityAdapter.resolve(fixture);
+
+        assertTrue(resolution.isResolved());
+        assertEquals(
+                new OsenseProcessIdentity(UID, PID, PROCESS_NAME, PACKAGE_NAME),
+                resolution.identity().orElseThrow());
+    }
+
+    @Test
+    public void reportsProcessGoneWhenProcessRecordIsNull() {
+        ProcessInfoWithUidFixture fixture = new ProcessInfoWithUidFixture(
+                UID, PID, PROCESS_NAME, PACKAGE_NAME, null, -1, true);
+
+        assertUnresolved(
+                OsenseProcessIdentityFailure.PROCESS_GONE,
+                OsenseProcessIdentityAdapter.resolve(fixture));
+    }
+
+    @Test
     public void failsOpenForNullInput() {
         assertUnresolved(
                 OsenseProcessIdentityFailure.NULL_PROCESS_INFO,
@@ -234,6 +258,63 @@ public final class OsenseProcessIdentityAdapterTest {
 
         ApplicationInfoFixture(String packageName) {
             this.packageName = packageName;
+        }
+    }
+
+    private static final class ProcessInfoWithUidFixture {
+        private final int mUid;
+        private final int mPid;
+        private final String processName;
+        private final ProcessGroupFixture mGroup;
+        private final ProcessRecordWithUidFixture mToBeKill;
+
+        ProcessInfoWithUidFixture(
+                int uid,
+                int pid,
+                String processName,
+                String groupPackageName,
+                String recordPackageName,
+                int hostAppUid) {
+            this(uid, pid, processName, groupPackageName, recordPackageName, hostAppUid, false);
+        }
+
+        ProcessInfoWithUidFixture(
+                int uid,
+                int pid,
+                String processName,
+                String groupPackageName,
+                String recordPackageName,
+                int hostAppUid,
+                boolean nullRecord) {
+            this.mUid = uid;
+            this.mPid = pid;
+            this.processName = processName;
+            this.mGroup = new ProcessGroupFixture(groupPackageName);
+            this.mToBeKill = nullRecord
+                    ? null
+                    : new ProcessRecordWithUidFixture(recordPackageName, hostAppUid);
+        }
+
+        private String getProcessName() {
+            return processName;
+        }
+    }
+
+    private static final class ProcessRecordWithUidFixture {
+        private final ApplicationInfoWithUidFixture info;
+
+        ProcessRecordWithUidFixture(String packageName, int uid) {
+            this.info = new ApplicationInfoWithUidFixture(packageName, uid);
+        }
+    }
+
+    private static final class ApplicationInfoWithUidFixture {
+        private final String packageName;
+        private final int uid;
+
+        ApplicationInfoWithUidFixture(String packageName, int uid) {
+            this.packageName = packageName;
+            this.uid = uid;
         }
     }
 }

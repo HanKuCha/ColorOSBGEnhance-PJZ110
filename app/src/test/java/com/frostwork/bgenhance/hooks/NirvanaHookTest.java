@@ -99,5 +99,12 @@ public final class NirvanaHookTest {
 
         assertEquals(FeatureIds.NIRVANA, mapping.featureId);
         assertEquals(1026, mapping.code);
+
+        Bundle enhanced = new Bundle();
+        enhanced.putString("scene", "NirvanaEnhancedLowFree");
+        NirvanaHook.Mapping enhancedMapping = NirvanaHook.recordInvocation(
+                enhanced, (target, parsed, identity, error) -> {});
+        assertEquals(FeatureIds.NIRVANA, enhancedMapping.featureId);
+        assertEquals(1033, enhancedMapping.code);
     }
 }

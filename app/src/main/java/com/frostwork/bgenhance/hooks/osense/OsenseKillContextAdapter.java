@@ -4,6 +4,7 @@ import com.frostwork.bgenhance.FeatureIds;
 import com.frostwork.bgenhance.ModuleSettings;
 import com.frostwork.bgenhance.residency.decision.KillContext;
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -12,12 +13,15 @@ public final class OsenseKillContextAdapter {
     private static final int CONTEXT_TYPE_NIRVANA = 3;
     private static final int CONTEXT_TYPE_CAMERA_LOW_FREE = 6;
     private static final int CONTEXT_TYPE_GAME_LOW_FREE = 7;
+    private static final int CONTEXT_TYPE_ENHANCED_NIRVANA = 10;
     private static final int MIN_CONTEXT_TYPE = 0;
-    private static final int MAX_CONTEXT_TYPE = 9;
+    private static final int MAX_CONTEXT_TYPE = 10;
     private static final int DEFAULT_SUB_REASON = 1024;
     private static final int NIRVANA_SUB_REASON = 1026;
     private static final int CAMERA_SUB_REASON = 1028;
     private static final int GAME_SUB_REASON = 1029;
+    private static final int ENHANCED_NIRVANA_SUB_REASON = 1033;
+    private static final int MAX_CACHE_ENTRIES = 64;
 
     private static final ConcurrentMap<Class<?>, AccessorSet> ACCESSORS =
             new ConcurrentHashMap<>();
@@ -53,6 +57,11 @@ public final class OsenseKillContextAdapter {
         if ("NirvanaLowFree".equals(scene)) {
             return specific(contextType, CONTEXT_TYPE_NIRVANA, -1,
                     scene, subReasonCode, NIRVANA_SUB_REASON,
+                    FeatureIds.NIRVANA, ModuleSettings.KEY_NIRVANA);
+        }
+        if ("NirvanaEnhancedLowFree".equals(scene)) {
+            return specific(contextType, CONTEXT_TYPE_ENHANCED_NIRVANA, CONTEXT_TYPE_NIRVANA,
+                    scene, subReasonCode, ENHANCED_NIRVANA_SUB_REASON,
                     FeatureIds.NIRVANA, ModuleSettings.KEY_NIRVANA);
         }
         if ("CamLowFree".equals(scene)) {
@@ -100,12 +109,14 @@ public final class OsenseKillContextAdapter {
 
     private static boolean isSpecificSubReason(int subReasonCode) {
         return subReasonCode == NIRVANA_SUB_REASON
+                || subReasonCode == ENHANCED_NIRVANA_SUB_REASON
                 || subReasonCode == CAMERA_SUB_REASON
                 || subReasonCode == GAME_SUB_REASON;
     }
 
     private static boolean isSpecificContextType(int contextType) {
         return contextType == CONTEXT_TYPE_NIRVANA
+                || contextType == CONTEXT_TYPE_ENHANCED_NIRVANA
                 || contextType == CONTEXT_TYPE_CAMERA_LOW_FREE
                 || contextType == CONTEXT_TYPE_GAME_LOW_FREE;
     }
@@ -118,31 +129,41 @@ public final class OsenseKillContextAdapter {
                 current = current.getSuperclass()) {
             AccessorSet inherited = ACCESSORS.get(current);
             if (inherited != null && inherited.isReady()) {
-                AccessorSet raced = ACCESSORS.putIfAbsent(type, inherited);
-                return raced != null ? raced : inherited;
+                if (ACCESSORS.size() < MAX_CACHE_ENTRIES) {
+                    AccessorSet raced = ACCESSORS.putIfAbsent(type, inherited);
+                    return raced != null ? raced : inherited;
+                }
+                return inherited;
             }
         }
         AccessorSet loaded = load(type);
-        AccessorSet raced = ACCESSORS.putIfAbsent(type, loaded);
-        return raced != null ? raced : loaded;
+        if (ACCESSORS.size() < MAX_CACHE_ENTRIES) {
+            AccessorSet raced = ACCESSORS.putIfAbsent(type, loaded);
+            return raced != null ? raced : loaded;
+        }
+        return loaded;
     }
 
     private static AccessorSet load(Class<?> type) {
         try {
             return AccessorSet.ready(new Accessors(
-                    findField(type, "contextType"),
-                    findField(type, "scene")));
+                    findField(type, "contextType", int.class),
+                    findField(type, "scene", String.class)));
         } catch (NoSuchFieldException error) {
             return AccessorSet.failed(Failure.ACCESSOR_MISSING);
-        } catch (RuntimeException error) {
+        } catch (LinkageError | RuntimeException error) {
             return AccessorSet.failed(Failure.REFLECTION_FAILED);
         }
     }
 
-    private static Field findField(Class<?> type, String name) throws NoSuchFieldException {
+    private static Field findField(Class<?> type, String name, Class<?> expectedType)
+            throws NoSuchFieldException {
         for (Class<?> current = type; current != null; current = current.getSuperclass()) {
             try {
                 Field field = current.getDeclaredField(name);
+                if (Modifier.isStatic(field.getModifiers()) || field.getType() != expectedType) {
+                    continue;
+                }
                 field.setAccessible(true);
                 return field;
             } catch (NoSuchFieldException ignored) {
