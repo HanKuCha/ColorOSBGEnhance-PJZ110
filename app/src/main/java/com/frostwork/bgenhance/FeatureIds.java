@@ -36,6 +36,7 @@ public final class FeatureIds {
     public static final String HANS_REFREEZE = "hans_refreeze";
     public static final String HANS_RECOVERY = "hans_recovery";
     public static final String SUPER_FREEZE = "super_freeze";
+    public static final String ANDROID_FREEZE = "android_freeze";
 
     private static final List<String> ALL = Collections.unmodifiableList(Arrays.asList(
             ATHENA_PERIODIC, ATHENA_ONEKEY_BG, ATHENA_DEEP_CLEAR,
@@ -45,7 +46,7 @@ public final class FeatureIds {
             TOURNAMENT, MEMORY_FORCE, MEMORY_OVER,
             NIRVANA, CAMERA_LOW_FREE, GAME_LOW_FREE, OSENSE_PER_PROCESS,
             HANS, HANS_FREEZE_TIMING, HANS_FREEZE_EXEMPTION,
-            HANS_WAKE, SUPER_FREEZE, HANS_RESOURCE, HANS_REFREEZE,
+            HANS_WAKE, SUPER_FREEZE, ANDROID_FREEZE, HANS_RESOURCE, HANS_REFREEZE,
             HANS_RECOVERY, FAST_CLEAR_OTHER, MEMORY_GUARD_OTHER, ATHENA_OTHER
     ));
 

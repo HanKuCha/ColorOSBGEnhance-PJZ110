@@ -138,6 +138,10 @@ public final class DiagnosticsHookCatalog {
                 "diagnostics_hook_hans_fast_freeze",
                 "快速冻结"));
         entries.add(system(
+                HookTargetIds.ANDROID_FREEZE,
+                "diagnostics_hook_android_freeze",
+                "AOSP 原生冻结"));
+        entries.add(system(
                 HookTargetIds.HANS_WAKE_DISPATCH,
                 "diagnostics_hook_hans_wake",
                 "后台应用唤醒"));

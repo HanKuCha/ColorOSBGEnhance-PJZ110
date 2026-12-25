@@ -3,6 +3,7 @@ package com.frostwork.bgenhance;
 import android.content.pm.ApplicationInfo;
 import androidx.annotation.NonNull;
 import com.frostwork.bgenhance.hooks.AlarmWakeHook;
+import com.frostwork.bgenhance.hooks.CachedAppOptimizerHook;
 import com.frostwork.bgenhance.hooks.DiagnosticsBridgeStartupHook;
 import com.frostwork.bgenhance.hooks.HansActiveRecoveryHook;
 import com.frostwork.bgenhance.hooks.HansExemptionHook;
@@ -604,6 +605,7 @@ public final class MainHook extends XposedModule {
                 new OsenseProcessKillHook(),
                 new HansFreezeHook(),
                 new HansFastFreezeHook(),
+                new CachedAppOptimizerHook(),
                 new HansWakeHook(),
                 new AlarmWakeHook(),
                 new HansResourceHook(),
