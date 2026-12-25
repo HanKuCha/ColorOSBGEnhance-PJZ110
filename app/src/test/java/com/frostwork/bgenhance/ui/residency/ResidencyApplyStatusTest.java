@@ -68,16 +68,16 @@ public final class ResidencyApplyStatusTest {
                 message(
                         ready(rows), true, false, 7, true, true));
         assertTrue(REQUIRED_HOOKS.contains(
-                HookTargetIds.HANS_CORE_EXEMPTION));
+                HookTargetIds.HANS_LCD_ON_EXEMPTION));
     }
 
     @Test
     public void unusedUnsupportedHookDoesNotMakeResidencyPartial() {
         List<DiagnosticsHookState> rows = completeRows(7);
-        rows.removeIf(row -> HookTargetIds.HANS_CORE_EXEMPTION.equals(row.hookTargetId));
+        rows.removeIf(row -> HookTargetIds.HANS_LCD_ON_EXEMPTION.equals(row.hookTargetId));
         rows.add(DiagnosticsHookState.builder()
                 .processId(BridgeContract.PROCESS_SYSTEM_SERVER)
-                .hookTargetId(HookTargetIds.HANS_CORE_EXEMPTION)
+                .hookTargetId(HookTargetIds.HANS_LCD_ON_EXEMPTION)
                 .installStatus("UNSUPPORTED_FREEZE_GATE_INCOMPLETE")
                 .bootId(CURRENT_BOOT)
                 .build());
@@ -90,7 +90,7 @@ public final class ResidencyApplyStatusTest {
         assertEquals(R.string.residency_apply_partial,
                 ResidencyApplyStatus.message(
                         state, true, false, 7, 4L, true, true,
-                        Collections.singleton(HookTargetIds.HANS_CORE_EXEMPTION)));
+                        Collections.singleton(HookTargetIds.HANS_LCD_ON_EXEMPTION)));
     }
 
     @Test

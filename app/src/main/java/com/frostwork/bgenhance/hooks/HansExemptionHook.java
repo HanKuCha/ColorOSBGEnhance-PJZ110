@@ -22,6 +22,7 @@ public final class HansExemptionHook implements FeatureHook {
             "UNSUPPORTED_FREEZE_GATE_INCOMPLETE";
 
     private final FreezeExemptionContext.Kind kind;
+    private volatile boolean active;
 
     public HansExemptionHook(FreezeExemptionContext.Kind kind) {
         this.kind = Objects.requireNonNull(kind, "kind");
@@ -46,6 +47,7 @@ public final class HansExemptionHook implements FeatureHook {
 
     @Override
     public String install(ClassLoader loader) {
+        active = false;
         HansRuntime.Capability capability = capability();
         HansRuntime.CapabilityMatrix matrix = HansRuntime.inspect(loader);
         HansRuntime.Status capabilityStatus = matrix.status(capability);
@@ -56,14 +58,24 @@ public final class HansExemptionHook implements FeatureHook {
         if (target == null || !HansRuntime.matches(capability, target)) {
             return "FAILED_FAIL_OPEN:CAPABILITY_METHOD_UNAVAILABLE";
         }
-        return installVerifiedTarget(() -> HookUtils.hookMatching(
+        String result = installVerifiedTarget(() -> HookUtils.hookMatching(
                 target.getDeclaringClass().getName(),
                 loader,
                 target::equals,
                 this::intercept));
+        if (result.startsWith("INSTALLED")) {
+            active = true;
+        }
+        return result;
+    }
+
+    @Override
+    public void shutdown() {
+        active = false;
     }
 
     private Object intercept(XposedInterface.Chain chain) throws Throwable {
+        if (!active) return chain.proceed();
         ResidencyTarget target = target(chain);
         FreezeExemptionDecision[] evaluated = { null };
         Object result;

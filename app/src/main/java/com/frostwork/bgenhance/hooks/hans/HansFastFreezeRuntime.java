@@ -124,7 +124,6 @@ public final class HansFastFreezeRuntime {
                 "fastFreezeAppList",
                 ArrayList.class,
                 SparseArray.class);
-        if (legacy.status == Status.AVAILABLE) return legacy;
         Entry modern = resolve(
                 Capability.FILTER_FAST_FREEZER_CANDIDATES,
                 scene,
@@ -132,6 +131,10 @@ public final class HansFastFreezeRuntime {
                 ArrayList.class,
                 String.class,
                 SparseArray.class);
+        if (legacy.status == Status.AVAILABLE && modern.status == Status.AVAILABLE) {
+            return new Entry(Status.INVALID_SIGNATURE, null);
+        }
+        if (legacy.status == Status.AVAILABLE) return legacy;
         if (modern.status == Status.AVAILABLE) return modern;
         if (legacy.status == Status.LOOKUP_FAILED
                 || modern.status == Status.LOOKUP_FAILED) {
@@ -269,16 +272,20 @@ public final class HansFastFreezeRuntime {
         }
 
         public String unavailableSummary() {
+            final int maxLen = 108;
             StringBuilder value = new StringBuilder();
             for (Capability capability : Capability.values()) {
                 Status current = status(capability);
                 if (current == Status.AVAILABLE) continue;
+                String item = shortName(capability) + "=" + current.name();
+                if (value.length() > 0 && value.length() + 1 + item.length() > maxLen) {
+                    break;
+                }
                 if (value.length() > 0) value.append(',');
-                value.append(shortName(capability))
-                        .append('=')
-                        .append(current.name());
+                value.append(item);
             }
-            return value.length() == 0 ? "all=AVAILABLE" : value.toString();
+            if (value.length() == 0) return "all=AVAILABLE";
+            return value.length() <= maxLen ? value.toString() : value.substring(0, maxLen);
         }
 
         private static String shortName(Capability capability) {

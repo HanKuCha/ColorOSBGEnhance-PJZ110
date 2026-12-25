@@ -196,8 +196,67 @@ public final class HansResourceHook implements FeatureHook {
                     HansResourceRuntime.Capability.RSTATE_NETWORK, rstateCount);
         }
 
+        installOptionalExtraHooks(loader);
         active = true;
         return "INSTALLED:action=10,manager=3";
+    }
+
+    private void installOptionalExtraHooks(ClassLoader loader) {
+        try {
+            Class<?> managerCls = Class.forName(MANAGER_CLASS, false, loader);
+            Method destroySocket = managerCls.getDeclaredMethod(
+                    "nwPowerDestroySocketForProc", int.class, String.class, int.class);
+            if (!java.lang.reflect.Modifier.isStatic(destroySocket.getModifiers())
+                    && destroySocket.getReturnType() == void.class) {
+                hookInstaller.hookMatching(
+                        MANAGER_CLASS,
+                        loader,
+                        destroySocket::equals,
+                        this::interceptDestroySocketForProc);
+            }
+        } catch (ClassNotFoundException | NoSuchMethodException
+                | LinkageError | RuntimeException ignored) {
+            // Optional socket destruction gate absent on older ROMs or minimal stubs.
+        }
+        try {
+            Class<?> actionCls = Class.forName(ACTION_CLASS, false, loader);
+            Method checkUidIdle = actionCls.getDeclaredMethod("checkUidIdle");
+            if (!java.lang.reflect.Modifier.isStatic(checkUidIdle.getModifiers())
+                    && checkUidIdle.getReturnType() == void.class) {
+                hookInstaller.hookMatching(
+                        ACTION_CLASS,
+                        loader,
+                        checkUidIdle::equals,
+                        chain -> interceptAction(chain, ResourceType.SERVICE));
+            }
+        } catch (ClassNotFoundException | NoSuchMethodException
+                | LinkageError | RuntimeException ignored) {
+            // Optional UID-idle service check absent on older ROMs or minimal stubs.
+        }
+    }
+
+    Object interceptDestroySocketForProc(XposedInterface.Chain chain) throws Throwable {
+        if (!active) return chain.proceed();
+        Object uidValue = HookUtils.objectArg(chain, 0);
+        Object pkgValue = HookUtils.objectArg(chain, 1);
+        Object pidValue = HookUtils.objectArg(chain, 2);
+        if (!(uidValue instanceof Integer)
+                || (pkgValue != null && !(pkgValue instanceof String))
+                || ((Integer) uidValue).intValue() < 0) {
+            recordFailure(networkEvent(null, "destroy_socket_invalid"));
+            return chain.proceed();
+        }
+        int uid = ((Integer) uidValue).intValue();
+        String packageName = (String) pkgValue;
+        int pid = pidValue instanceof Integer && ((Integer) pidValue).intValue() > 0
+                ? ((Integer) pidValue).intValue()
+                : ResidencyTarget.UNKNOWN_PID;
+        RuntimeResult result = evaluate(
+                new ResidencyTarget(packageName, uid, pid),
+                ResourceContext.Kind.NETWORK,
+                null,
+                networkEvent(uid, packageName, "destroy_socket"));
+        return result == RuntimeResult.KEEP ? null : chain.proceed();
     }
 
     Object interceptAction(
@@ -492,7 +551,7 @@ public final class HansResourceHook implements FeatureHook {
             }
         }
         return (lookupFailed ? "FAILED_FAIL_OPEN:" : "UNSUPPORTED_")
-                + matrix.summary();
+                + matrix.failureSummary();
     }
 
     private static String methodFailure(HansResourceRuntime.Capability capability) {

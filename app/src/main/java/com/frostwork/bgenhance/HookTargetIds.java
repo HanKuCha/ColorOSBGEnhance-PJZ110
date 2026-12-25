@@ -55,7 +55,6 @@ public final class HookTargetIds {
             ALARM_WAKE_DELIVERY,
             HANS_R_TO_M_TIMING,
             HANS_M_TO_F_TIMING,
-            HANS_CORE_EXEMPTION,
             HANS_LCD_ON_EXEMPTION,
             HANS_RESOURCE_DISPATCH,
             HANS_ACTIVE_RECOVERY
@@ -77,7 +76,6 @@ public final class HookTargetIds {
                     HANS_RESOURCE_DISPATCH,
                     HANS_R_TO_M_TIMING,
                     HANS_M_TO_F_TIMING,
-                    HANS_CORE_EXEMPTION,
                     HANS_LCD_ON_EXEMPTION,
                     HANS_ACTIVE_RECOVERY));
 

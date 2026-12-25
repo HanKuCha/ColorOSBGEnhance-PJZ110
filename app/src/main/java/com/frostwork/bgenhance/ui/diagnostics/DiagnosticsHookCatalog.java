@@ -154,10 +154,6 @@ public final class DiagnosticsHookCatalog {
                 "diagnostics_hook_hans_refreeze",
                 "再次冻结执行"));
         entries.add(system(
-                HookTargetIds.HANS_CORE_EXEMPTION,
-                "diagnostics_hook_hans_core_exemption",
-                "完整冻结豁免"));
-        entries.add(system(
                 HookTargetIds.HANS_LCD_ON_EXEMPTION,
                 "diagnostics_hook_hans_lcd_exemption",
                 "亮屏冻结豁免"));

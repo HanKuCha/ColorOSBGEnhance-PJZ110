@@ -609,7 +609,6 @@ public final class MainHook extends XposedModule {
                 new HansResourceHook(),
                 HansTimingHook.rToM(),
                 new HansRefreezeHook(),
-                HansExemptionHook.core(),
                 HansExemptionHook.lcdOn(),
                 new HansActiveRecoveryHook()));
     }

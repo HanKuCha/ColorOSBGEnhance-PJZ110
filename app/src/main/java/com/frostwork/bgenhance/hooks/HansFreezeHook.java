@@ -31,6 +31,8 @@ import java.util.Set;
 public final class HansFreezeHook implements FeatureHook {
     private static final String CGROUP_CLASS = "com.android.server.hans.freeze.HansCGroup";
     private static final String MANAGER_CLASS = "com.android.server.am.OplusHansManager";
+    private static final String PROCESS_FREEZE_CLASS =
+            "com.android.server.am.OplusHansProcessFreeze";
     private static final Object INSTALLED_SOURCES_LOCK = new Object();
     private static volatile InstalledFreezeSources sInstalledSources =
             new InstalledFreezeSources(0L, Collections.emptySet());
@@ -40,27 +42,43 @@ public final class HansFreezeHook implements FeatureHook {
     private final FreezeDecisionResolver decisionResolver;
     private final HookInstaller hookInstaller;
     private final ThreadLocal<Boolean> managerFallbackActive = new ThreadLocal<>();
+    private volatile boolean active;
 
     public HansFreezeHook() {
-        this(HansFreezeHook::decide, HansFreezeHook::installHook);
+        this(HansFreezeHook::decide, HansFreezeHook::installHook, false);
     }
 
     HansFreezeHook(FreezeDecisionResolver decisionResolver) {
-        this(decisionResolver, HansFreezeHook::installHook);
+        this(decisionResolver, HansFreezeHook::installHook, true);
     }
 
     HansFreezeHook(
             FreezeDecisionResolver decisionResolver,
             HookInstaller hookInstaller) {
+        this(decisionResolver, hookInstaller, false);
+    }
+
+    private HansFreezeHook(
+            FreezeDecisionResolver decisionResolver,
+            HookInstaller hookInstaller,
+            boolean active) {
         this.decisionResolver = Objects.requireNonNull(decisionResolver, "decisionResolver");
         this.hookInstaller = Objects.requireNonNull(hookInstaller, "hookInstaller");
+        this.active = active;
     }
 
     @Override public String hookTargetId() { return HookTargetIds.HANS_FREEZE_DISPATCH; }
     @Override public String prefKey() { return ""; }
 
     @Override
+    public void shutdown() {
+        active = false;
+        beginInstallation();
+    }
+
+    @Override
     public String install(ClassLoader loader) {
+        active = false;
         long installationGeneration = beginInstallation();
         HansRuntime.CapabilityMatrix matrix = HansRuntime.inspect(loader);
         HansRuntime.Status objectStatus = matrix.status(HansRuntime.Capability.FREEZE_GATE);
@@ -78,6 +96,7 @@ public final class HansFreezeHook implements FeatureHook {
                     method -> objectMethod.equals(method),
                     this::interceptObject);
             if (objectCount == 1) {
+                installOptionalProcessFreeze(loader);
                 String status = installedStatus(1, 0, matrix.status(
                         HansRuntime.Capability.FAST_FREEZE_V2_PATH));
                 publishInstalledSources(
@@ -86,6 +105,7 @@ public final class HansFreezeHook implements FeatureHook {
                                 FreezeSource.NORMAL,
                                 FreezeSource.SUPER,
                                 FreezeSource.PRELOAD));
+                active = true;
                 return status;
             }
             objectFailure = objectCount < 0
@@ -118,8 +138,68 @@ public final class HansFreezeHook implements FeatureHook {
             installedSources.add(FreezeSource.PRELOAD);
         }
         if (superFreeze > 0) installedSources.add(FreezeSource.SUPER);
+        installOptionalProcessFreeze(loader);
         publishInstalledSources(installationGeneration, installedSources);
+        active = true;
         return status;
+    }
+
+    private void installOptionalProcessFreeze(ClassLoader loader) {
+        try {
+            Class<?> cls = Class.forName(PROCESS_FREEZE_CLASS, false, loader);
+            for (Method method : cls.getDeclaredMethods()) {
+                if (isProcessFreeze(method)) {
+                    hookInstaller.hookMatching(
+                            PROCESS_FREEZE_CLASS,
+                            loader,
+                            method::equals,
+                            this::interceptProcessFreeze);
+                    break;
+                }
+            }
+        } catch (ClassNotFoundException | LinkageError | RuntimeException ignored) {
+            // Optional process-level freeze class absent on older ROMs or minimal test stubs.
+        }
+    }
+
+    static boolean isProcessFreeze(Method method) {
+        if (method == null
+                || !"freezeProcess".equals(method.getName())
+                || method.getReturnType() != void.class
+                || !Modifier.isPublic(method.getModifiers())
+                || Modifier.isStatic(method.getModifiers())) {
+            return false;
+        }
+        Class<?>[] p = method.getParameterTypes();
+        return p.length == 2 && p[0] == int.class && p[1] == int.class;
+    }
+
+    Object interceptProcessFreeze(XposedInterface.Chain chain) throws Throwable {
+        if (!active) return chain.proceed();
+        int uid = HookUtils.intArg(chain, 0, ResidencyTarget.UNKNOWN_UID);
+        int pid = HookUtils.intArg(chain, 1, ResidencyTarget.UNKNOWN_PID);
+        if (uid < 0) return chain.proceed();
+        HookEvent event = new HookEvent(
+                FeatureIds.HANS,
+                FreezeSource.NORMAL.ordinal(),
+                uid,
+                "",
+                "",
+                "process_freeze");
+        FreezeDecision decision;
+        try {
+            decision = decisionResolver.decide(
+                    new ResidencyTarget(null, uid, pid), FreezeSource.NORMAL);
+        } catch (Throwable error) {
+            recordFailure(event);
+            return chain.proceed();
+        }
+        if (shouldUseLegacyGlobal(decision)) {
+            return completeLegacy(
+                    chain::proceed, event, ModuleSettings.KEY_HANS, null);
+        }
+        ResidencyDecisionReporter.recordFreezeFromLockedPath(event, decision);
+        return complete(chain::proceed, decision, null);
     }
 
     /** Returns the immutable, atomically published capabilities of the latest install. */
@@ -169,6 +249,7 @@ public final class HansFreezeHook implements FeatureHook {
     }
 
     Object interceptObject(XposedInterface.Chain chain) throws Throwable {
+        if (!active) return chain.proceed();
         Object packageObject = HookUtils.objectArg(chain, 0);
         Object sourceValue = HookUtils.objectArg(chain, 1);
         String sourceMarker = sourceValue instanceof String ? (String) sourceValue : null;
@@ -228,6 +309,7 @@ public final class HansFreezeHook implements FeatureHook {
     }
 
     Object interceptHans(XposedInterface.Chain chain) throws Throwable {
+        if (!active) return chain.proceed();
         if (Boolean.TRUE.equals(managerFallbackActive.get())) {
             return chain.proceed();
         }
@@ -257,6 +339,7 @@ public final class HansFreezeHook implements FeatureHook {
     }
 
     Object interceptSuperFreeze(XposedInterface.Chain chain) throws Throwable {
+        if (!active) return chain.proceed();
         return interceptManager(chain, FreezeSource.SUPER, true, "Super_F");
     }
 

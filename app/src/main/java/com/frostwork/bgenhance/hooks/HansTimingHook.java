@@ -22,6 +22,7 @@ public final class HansTimingHook implements FeatureHook {
     static final long MAX_DELAY_MS = 86_400_000L;
 
     private final FreezeTimingContext.Transition transition;
+    private volatile boolean active;
 
     public HansTimingHook(FreezeTimingContext.Transition transition) {
         this.transition = Objects.requireNonNull(transition, "transition");
@@ -46,6 +47,7 @@ public final class HansTimingHook implements FeatureHook {
 
     @Override
     public String install(ClassLoader loader) {
+        active = false;
         HansRuntime.Capability capability = capability();
         HansRuntime.CapabilityMatrix matrix = HansRuntime.inspect(loader);
         HansRuntime.Status capabilityStatus = matrix.status(capability);
@@ -61,23 +63,41 @@ public final class HansTimingHook implements FeatureHook {
                 loader,
                 target::equals,
                 this::intercept);
-        return installationStatus(count);
+        String result = installationStatus(count);
+        if (result.startsWith("INSTALLED")) {
+            active = true;
+        }
+        return result;
+    }
+
+    @Override
+    public void shutdown() {
+        active = false;
     }
 
     private Object intercept(XposedInterface.Chain chain) throws Throwable {
+        if (!active) return chain.proceed();
         ResidencyTarget target = target(chain);
         FreezeTimingDecision[] evaluated = { null };
+        boolean[] outOfRange = { false };
         Object result;
         try {
             result = complete(chain::proceed, () -> {
-                evaluated[0] = decide(target);
-                return evaluated[0];
+                FreezeTimingDecision decision = decide(target);
+                evaluated[0] = decision;
+                if (decision != null
+                        && decision.effectiveAction()
+                                == FreezeTimingDecision.Action.APPLY_CUSTOM_TIMING
+                        && !isValidDelay(decision.delayMs())) {
+                    outOfRange[0] = true;
+                }
+                return decision;
             });
         } catch (Throwable error) {
             recordRawHit(target);
             throw error;
         }
-        if (!recordDecision(target, evaluated[0])) recordRawHit(target);
+        if (outOfRange[0] || !recordDecision(target, evaluated[0])) recordRawHit(target);
         return result;
     }
 

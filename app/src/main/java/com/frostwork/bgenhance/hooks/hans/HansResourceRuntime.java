@@ -256,6 +256,30 @@ public final class HansResourceRuntime {
             return true;
         }
 
+        public String failureSummary() {
+            final int maxLen = 108;
+            StringBuilder value = new StringBuilder();
+            int remaining = 0;
+            for (Capability capability : Capability.values()) {
+                if (status(capability) != Status.AVAILABLE) remaining++;
+            }
+            for (Capability capability : Capability.values()) {
+                Status s = status(capability);
+                if (s == Status.AVAILABLE) continue;
+                String item = capability.name().toLowerCase(Locale.ROOT) + "=" + s.name();
+                int reserve = remaining > 1 ? 6 : 0;
+                if (value.length() > 0 && value.length() + 1 + item.length() + reserve > maxLen) {
+                    value.append(",+").append(remaining);
+                    break;
+                }
+                if (value.length() > 0) value.append(',');
+                value.append(item);
+                remaining--;
+            }
+            if (value.length() == 0) return "all=AVAILABLE";
+            return value.length() <= maxLen ? value.toString() : value.substring(0, maxLen);
+        }
+
         public String summary() {
             StringBuilder value = new StringBuilder();
             for (Capability capability : Capability.values()) {
