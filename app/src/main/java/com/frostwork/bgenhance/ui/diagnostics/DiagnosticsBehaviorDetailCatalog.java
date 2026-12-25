@@ -101,6 +101,14 @@ public final class DiagnosticsBehaviorDetailCatalog {
         ArrayList<Entry> entries = new ArrayList<>();
         entries.add(feature("athena_periodic", DiagnosticsBehavior.KILL,
                 R.string.periodic_title, FeatureIds.ATHENA_PERIODIC));
+        entries.add(feature("athena_onekey_bg", DiagnosticsBehavior.KILL,
+                R.string.athena_onekey_bg_title, FeatureIds.ATHENA_ONEKEY_BG));
+        entries.add(feature("athena_deep_clear", DiagnosticsBehavior.KILL,
+                R.string.athena_deep_clear_title, FeatureIds.ATHENA_DEEP_CLEAR));
+        entries.add(feature("athena_ai_battery_clear", DiagnosticsBehavior.KILL,
+                R.string.athena_ai_battery_clear_title, FeatureIds.ATHENA_AI_BATTERY_CLEAR));
+        entries.add(feature("athena_external_clear", DiagnosticsBehavior.KILL,
+                R.string.athena_external_clear_title, FeatureIds.ATHENA_EXTERNAL_CLEAR));
         entries.add(feature("oguard_kill", DiagnosticsBehavior.KILL,
                 R.string.oguard_kill_title, FeatureIds.OGUARD_KILL));
         entries.add(feature("oguard_force_stop", DiagnosticsBehavior.KILL,
@@ -150,6 +158,9 @@ public final class DiagnosticsBehaviorDetailCatalog {
         entries.add(featureSource("freeze_preload", DiagnosticsBehavior.FREEZE,
                 R.string.diagnostics_detail_freeze_preload,
                 FeatureIds.HANS, FreezeSource.PRELOAD.name()));
+        entries.add(feature("freeze_android", DiagnosticsBehavior.FREEZE,
+                R.string.diagnostics_detail_freeze_android,
+                FeatureIds.ANDROID_FREEZE));
         entries.add(featureSource("freeze_timing", DiagnosticsBehavior.FREEZE,
                 R.string.hans_r_to_m_timing_support_title,
                 FeatureIds.HANS_FREEZE_TIMING, "R_TO_M"));

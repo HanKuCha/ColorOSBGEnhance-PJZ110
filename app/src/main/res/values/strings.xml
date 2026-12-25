@@ -5,10 +5,14 @@
     <string name="page_subtitle">保护后台应用，减少系统主动清理和冻结</string>
     <string name="status_title">运行状态</string>
     <string name="status_active">模块已运行</string>
+    <string name="status_syncing">正在同步设置</string>
+    <string name="status_restart_required">需要重启手机生效</string>
     <string name="status_partial">部分功能暂不可用</string>
     <string name="status_inactive">模块尚未生效</string>
     <string name="status_checking">正在检查运行状态</string>
     <string name="status_unavailable">暂时无法读取运行状态</string>
+    <string name="status_syncing_summary">模块已加载，正在同步最新设置或应用识别信息</string>
+    <string name="status_restart_required_summary">首次启用、修改作用域或更新模块后，请重启手机以应用变更</string>
     <string name="status_partial_summary">部分保护功能暂不可用，可在运行诊断中查看详情</string>
     <string name="status_inactive_summary">请在 LSPosed 中启用本模块，勾选“系统框架（android）”，然后重启手机</string>
     <string name="status_checking_summary">正在读取本次开机的模块和功能加载状态</string>
@@ -110,6 +114,7 @@
     <string name="diagnostics_status_version_mismatch_detail">系统进程仍在运行旧版本模块，更新后需要重启手机</string>
     <string name="diagnostics_status_failed">加载失败</string>
     <string name="diagnostics_status_unsupported">不支持</string>
+    <string name="diagnostics_status_not_applicable">当前系统无此特性</string>
     <string name="diagnostics_status_skipped">未启用</string>
     <string name="diagnostics_status_pending">等待中</string>
     <string name="diagnostics_status_unknown">状态未知</string>
@@ -133,6 +138,7 @@
     <string name="diagnostics_detail_freeze_fast">快速冻结</string>
     <string name="diagnostics_detail_freeze_super">深度冻结</string>
     <string name="diagnostics_detail_freeze_preload">预加载应用冻结</string>
+    <string name="diagnostics_detail_freeze_android">AOSP 原生冻结</string>
     <string name="diagnostics_detail_freeze_execute_timing">后台冻结执行时机</string>
     <string name="diagnostics_detail_resource_network">网络访问</string>
     <string name="diagnostics_detail_resource_service">后台服务</string>
@@ -213,6 +219,18 @@
     <string name="tournament_title">游戏赛事模式保护</string>
     <string name="tournament_summary">进入游戏赛事模式时，减少系统集中关闭后台应用</string>
     <string name="tournament_detail">适用场景：进入游戏赛事模式</string>
+    <string name="athena_onekey_bg_title">息屏与场景后台清理保护</string>
+    <string name="athena_onekey_bg_summary">减少系统在息屏待机或场景切换时通过统一入口批量清理后台应用</string>
+    <string name="athena_onekey_bg_detail">适用场景：系统自动后台清理（不影响手动一键清理）</string>
+    <string name="athena_deep_clear_title">深度后台清理保护</string>
+    <string name="athena_deep_clear_summary">减少系统在夜间待机或深度省电时彻底清理长时间后台应用</string>
+    <string name="athena_deep_clear_detail">适用场景：系统深度清理动作</string>
+    <string name="athena_ai_battery_clear_title">AI 省电息屏清理保护</string>
+    <string name="athena_ai_battery_clear_summary">减少 AI 省电策略在息屏后自适应清理后台应用</string>
+    <string name="athena_ai_battery_clear_detail">适用场景：AI 自适应息屏清理</string>
+    <string name="athena_external_clear_title">外部组件清理保护</string>
+    <string name="athena_external_clear_summary">减少系统管家或外部服务按指定策略主动清理受保护后台应用</string>
+    <string name="athena_external_clear_detail">适用场景：外部组件发起的指定后台清理</string>
 
     <string name="memory_page_title">低内存清理保护</string>
     <string name="memory_page_subtitle">控制内存紧张时对后台应用的集中清理</string>
@@ -257,6 +275,9 @@
     <string name="super_freeze_title">深度冻结保护</string>
     <string name="super_freeze_summary">减少系统对后台应用的深度冻结；可能明显增加耗电</string>
     <string name="super_freeze_detail">影响：后台应用保持运行的时间可能更长</string>
+    <string name="android_freeze_title">AOSP 原生冻结保护</string>
+    <string name="android_freeze_summary">减少 Android 系统原生机制冻结缓存后台进程或结束冻结进程</string>
+    <string name="android_freeze_detail">影响：配合系统冻结保护，避免应用仍被原生冻结机制挂起</string>
 
     <string name="risk_recommended">较低风险</string>
     <string name="risk_medium">中风险</string>

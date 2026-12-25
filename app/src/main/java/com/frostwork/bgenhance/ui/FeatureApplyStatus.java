@@ -36,22 +36,22 @@ final class FeatureApplyStatus {
 
         Set<String> targets = new LinkedHashSet<>();
         Set<String> processes = new LinkedHashSet<>();
-        if (specs != null) {
-            for (FeatureCatalog.FeatureSpec spec : specs) {
-                if (spec == null || spec.hookTargetId == null
-                        || spec.hookTargetId.isEmpty()) continue;
-                targets.add(spec.hookTargetId);
-                String processId = HookTargetIds.expectedProcessId(spec.hookTargetId);
-                if (!processId.isEmpty()) processes.add(processId);
-            }
+        for (FeatureCatalog.FeatureSpec spec : specs) {
+            if (spec == null || spec.hookTargetId == null
+                    || spec.hookTargetId.isEmpty()) continue;
+            if (state.isNotApplicable(spec.hookTargetId)) continue;
+            targets.add(spec.hookTargetId);
+            String processId = HookTargetIds.expectedProcessId(spec.hookTargetId);
+            if (!processId.isEmpty()) processes.add(processId);
         }
+        if (targets.isEmpty()) return 0;
         for (String processId : processes) {
             if (!state.hasCurrentProcess(processId, BuildConfig.VERSION_CODE)) {
                 return R.string.effect_restart_required;
             }
         }
         for (String hookTargetId : targets) {
-            if (!state.isInstalled(hookTargetId)) {
+            if (!state.isInstalledOrNotApplicable(hookTargetId)) {
                 return R.string.effect_feature_hook_unavailable;
             }
         }

@@ -26,8 +26,8 @@ public final class DiagnosticsBehaviorDetailMapperTest {
     public void catalogExposesEveryConcretePathInStableOrder() {
         EnumMap<DiagnosticsBehavior, Integer> expected = new EnumMap<>(
                 DiagnosticsBehavior.class);
-        expected.put(DiagnosticsBehavior.KILL, 17);
-        expected.put(DiagnosticsBehavior.FREEZE, 7);
+        expected.put(DiagnosticsBehavior.KILL, 21);
+        expected.put(DiagnosticsBehavior.FREEZE, 8);
         expected.put(DiagnosticsBehavior.WAKE, WakeSource.values().length - 1);
         expected.put(DiagnosticsBehavior.RESOURCE, ResourceType.values().length + 1);
         expected.put(DiagnosticsBehavior.REFREEZE, WakeSource.values().length - 1);
@@ -72,6 +72,9 @@ public final class DiagnosticsBehaviorDetailMapperTest {
         rows.get(DiagnosticsBehavior.FREEZE).add(row(
                 FeatureIds.HANS, DiagnosticsBehavior.FREEZE,
                 FreezeSource.PRELOAD.name(), DiagnosticsResult.PASSED, 1L));
+        rows.get(DiagnosticsBehavior.FREEZE).add(row(
+                FeatureIds.ANDROID_FREEZE, DiagnosticsBehavior.FREEZE,
+                "ANDROID_FREEZE", DiagnosticsResult.PASSED, 1L));
         rows.get(DiagnosticsBehavior.FREEZE).add(row(
                 FeatureIds.SUPER_FREEZE, DiagnosticsBehavior.FREEZE,
                 FreezeSource.SUPER.name(), DiagnosticsResult.PASSED, 1L));
@@ -140,7 +143,7 @@ public final class DiagnosticsBehaviorDetailMapperTest {
         List<DiagnosticsUiMapper.BehaviorDetailRow> mapped = mapper.mapBehaviorDetails(
                 DiagnosticsBehavior.KILL, BehaviorDetailStats.success(rows));
 
-        assertEquals(18, mapped.size());
+        assertEquals(22, mapped.size());
         DiagnosticsUiMapper.BehaviorDetailRow fallback = mapped.get(mapped.size() - 1);
         assertTrue(fallback.fallback);
         assertEquals(3L, fallback.metrics.observed);

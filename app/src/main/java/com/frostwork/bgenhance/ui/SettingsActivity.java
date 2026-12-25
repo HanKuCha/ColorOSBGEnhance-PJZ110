@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.TextView;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import com.frostwork.bgenhance.BuildConfig;
 import com.frostwork.bgenhance.HookTargetIds;
@@ -43,9 +44,19 @@ public final class SettingsActivity extends AppCompatActivity {
     private StatsOverviewView statsOverview;
     private HomeDiagnosticsViewModel homeDiagnostics;
     private HomeDiagnosticsStatus lastHomeDiagnosticsStatus;
+    private AlertDialog activeDialog;
     private boolean binding;
+    private final Runnable settledHomeRefresh = () -> {
+        if (!isFinishing() && !isDestroyed() && homeDiagnostics != null) {
+            homeDiagnostics.load();
+        }
+    };
     private final ModuleApplication.StateListener moduleStateListener =
-            () -> runOnUiThread(this::refreshAll);
+            () -> runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                refreshAll();
+                scheduleSettledRefresh();
+            });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -72,11 +83,15 @@ public final class SettingsActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         ModuleApplication.removeStateListener(moduleStateListener);
+        cancelSettledRefresh();
         super.onStop();
     }
 
     @Override
     protected void onDestroy() {
+        ModuleApplication.removeStateListener(moduleStateListener);
+        cancelSettledRefresh();
+        dismissActiveDialog();
         if (homeDiagnostics != null) homeDiagnostics.close();
         super.onDestroy();
     }
@@ -192,6 +207,7 @@ public final class SettingsActivity extends AppCompatActivity {
                     Snackbar.LENGTH_LONG).show();
         }
         refreshAll();
+        scheduleSettledRefresh();
     }
 
     private void requestPreset(String preset) {
@@ -219,12 +235,13 @@ public final class SettingsActivity extends AppCompatActivity {
         }
 
         refreshAll();
-        new MaterialAlertDialogBuilder(this)
+        dismissActiveDialog();
+        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.preset_risk_dialog_title)
                 .setMessage(getString(
                         R.string.preset_risk_dialog_message, newlyEnabledRiskCount))
-                .setNegativeButton(R.string.cancel, (dialog, which) -> refreshAll())
-                .setPositiveButton(R.string.apply_anyway, (dialog, which) -> {
+                .setNegativeButton(R.string.cancel, (d, which) -> refreshAll())
+                .setPositiveButton(R.string.apply_anyway, (d, which) -> {
                     if (!applyPreset(ModuleSettings.PRESET_STRONG)) return;
                     android.content.SharedPreferences.Editor editor =
                             ModuleSettings.prefs(this).edit();
@@ -233,8 +250,13 @@ public final class SettingsActivity extends AppCompatActivity {
                     }
                     editor.apply();
                 })
-                .setOnCancelListener(dialog -> refreshAll())
-                .show();
+                .setOnCancelListener(d -> refreshAll())
+                .create();
+        dialog.setOnDismissListener(d -> {
+            if (activeDialog == dialog) activeDialog = null;
+        });
+        activeDialog = dialog;
+        dialog.show();
     }
 
     private boolean applyPreset(String preset) {
@@ -244,6 +266,7 @@ public final class SettingsActivity extends AppCompatActivity {
         boolean saved = ModuleSettings.setValues(this, values, preset);
         binding = false;
         refreshAll();
+        scheduleSettledRefresh();
         int message = saved ? R.string.preset_applied : R.string.settings_save_failed;
         String text = saved
                 ? getString(message, getString(strong ? R.string.preset_strong : R.string.preset_balanced))
@@ -253,6 +276,23 @@ public final class SettingsActivity extends AppCompatActivity {
                 text,
                 saved ? Snackbar.LENGTH_SHORT : Snackbar.LENGTH_LONG).show();
         return saved;
+    }
+
+    private void scheduleSettledRefresh() {
+        if (statusTitle == null || isFinishing() || isDestroyed()) return;
+        statusTitle.removeCallbacks(settledHomeRefresh);
+        statusTitle.postDelayed(settledHomeRefresh, 1_200L);
+    }
+
+    private void cancelSettledRefresh() {
+        if (statusTitle != null) statusTitle.removeCallbacks(settledHomeRefresh);
+    }
+
+    private void dismissActiveDialog() {
+        if (activeDialog != null) {
+            if (activeDialog.isShowing()) activeDialog.dismiss();
+            activeDialog = null;
+        }
     }
 
     static Map<String, Boolean> presetValues(Context context, boolean strong) {
@@ -330,7 +370,10 @@ public final class SettingsActivity extends AppCompatActivity {
                 BuildConfig.VERSION_CODE,
                 enabledHookTargets(residency));
         applyHomeDiagnosticsStatus(status);
-        renderActivation(status.activation);
+        renderHeadline(status.headlineState(
+                ModuleApplication.isServiceConnected(),
+                ModuleApplication.isConfigSynced(this),
+                ModuleApplication.hasConfigSyncError()));
         statsOverview.bind(
                 state.stats.observed,
                 state.stats.blocked,
@@ -339,6 +382,26 @@ public final class SettingsActivity extends AppCompatActivity {
                 true,
                 state.stats.historyTruncated);
         refreshEffectNotice(status);
+    }
+
+    void renderHeadline(HomeDiagnosticsStatus.HeadlineState headline) {
+        statusSummary.setVisibility(View.VISIBLE);
+        if (headline == HomeDiagnosticsStatus.HeadlineState.ACTIVE) {
+            statusTitle.setText(R.string.status_active);
+            statusSummary.setVisibility(View.GONE);
+        } else if (headline == HomeDiagnosticsStatus.HeadlineState.SYNCING) {
+            statusTitle.setText(R.string.status_syncing);
+            statusSummary.setText(R.string.status_syncing_summary);
+        } else if (headline == HomeDiagnosticsStatus.HeadlineState.RESTART_REQUIRED) {
+            statusTitle.setText(R.string.status_restart_required);
+            statusSummary.setText(R.string.status_restart_required_summary);
+        } else if (headline == HomeDiagnosticsStatus.HeadlineState.PARTIAL) {
+            statusTitle.setText(R.string.status_partial);
+            statusSummary.setText(R.string.status_partial_summary);
+        } else {
+            statusTitle.setText(R.string.status_inactive);
+            statusSummary.setText(R.string.status_inactive_summary);
+        }
     }
 
     void renderActivation(HomeDiagnosticsStatus.Activation activation) {
@@ -378,6 +441,7 @@ public final class SettingsActivity extends AppCompatActivity {
     void applyHomeDiagnosticsStatus(HomeDiagnosticsStatus status) {
         lastHomeDiagnosticsStatus = status;
         refreshBasicSwitchAvailability(masterSwitch.isChecked(), status);
+        refreshNavigationCounts();
     }
 
     private void refreshBasicSwitchAvailability(
@@ -442,6 +506,7 @@ public final class SettingsActivity extends AppCompatActivity {
         }
         Set<String> result = new LinkedHashSet<>();
         for (FeatureCatalog.FeatureSpec spec : FeatureCatalog.all()) {
+            if (isHookNotApplicable(spec.hookTargetId)) continue;
             if (ModuleSettings.getLocalBoolean(this, spec.prefKey)) {
                 result.add(spec.hookTargetId);
             }
@@ -451,24 +516,25 @@ public final class SettingsActivity extends AppCompatActivity {
     }
 
     private void refreshNavigationCounts() {
-        setCount(R.id.status_fast_clear, Arrays.asList(
-                ModuleSettings.KEY_FAST_CAMERA_START, ModuleSettings.KEY_FAST_CAMERA_OPERATION,
-                ModuleSettings.KEY_FAST_GAME_START, ModuleSettings.KEY_FAST_AI,
-                ModuleSettings.KEY_TOURNAMENT));
-        setCount(R.id.status_memory, Arrays.asList(
-                ModuleSettings.KEY_MEMORY_FORCE, ModuleSettings.KEY_MEMORY_OVER));
-        setCount(R.id.status_nirvana, Arrays.asList(
-                ModuleSettings.KEY_NIRVANA, ModuleSettings.KEY_CAMERA_LOW_FREE,
-                ModuleSettings.KEY_GAME_LOW_FREE));
-        setCount(R.id.status_freeze, Arrays.asList(
-                ModuleSettings.KEY_HANS, ModuleSettings.KEY_SUPER_FREEZE));
+        setGroupCount(R.id.status_fast_clear, FeatureCatalog.GROUP_FAST_CLEAR);
+        setGroupCount(R.id.status_memory, FeatureCatalog.GROUP_MEMORY);
+        setGroupCount(R.id.status_nirvana, FeatureCatalog.GROUP_NIRVANA);
+        setGroupCount(R.id.status_freeze, FeatureCatalog.GROUP_FREEZE);
     }
 
-    private void setCount(int textId, List<String> keys) {
+    private void setGroupCount(int textId, String group) {
         int count = 0;
-        for (String key : keys) if (ModuleSettings.getLocalBoolean(this, key)) count++;
+        for (FeatureCatalog.FeatureSpec spec : FeatureCatalog.forGroup(group)) {
+            if (isHookNotApplicable(spec.hookTargetId)) continue;
+            if (ModuleSettings.getLocalBoolean(this, spec.prefKey)) count++;
+        }
         ((TextView) findViewById(textId)).setText(count == 0
                 ? getString(R.string.none_enabled) : getString(R.string.enabled_count, count));
+    }
+
+    private boolean isHookNotApplicable(String hookTargetId) {
+        return lastHomeDiagnosticsStatus != null
+                && lastHomeDiagnosticsStatus.isHookNotApplicable(hookTargetId);
     }
 
     private void refreshResidencySummary() {

@@ -72,7 +72,7 @@ final class ResidencyApplyStatus {
                 ? Collections.emptySet() : requiredHooks;
         for (String hookTargetId : requested) {
             if (!HookTargetIds.all().contains(hookTargetId)) continue;
-            if (!state.isInstalled(hookTargetId)) {
+            if (!state.isInstalledOrNotApplicable(hookTargetId)) {
                 return R.string.residency_apply_partial;
             }
         }

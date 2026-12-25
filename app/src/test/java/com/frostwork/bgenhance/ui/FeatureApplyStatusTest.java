@@ -61,6 +61,25 @@ public final class FeatureApplyStatusTest {
                 message(readyRows("INSTALLED", "INSTALLED"), false, REVISION));
     }
 
+    @Test
+    public void notApplicableFeatureHookProducesZeroWarnings() {
+        List<DiagnosticsHookState> rows = new java.util.ArrayList<>(Arrays.asList(
+                process(ModuleRuntimeStatus.featuresInstalled(BuildConfig.VERSION_CODE)),
+                config(REVISION),
+                hook(HookTargetIds.ATHENA_AI_BATTERY_CLEAR,
+                        HookTargetIds.STATUS_NOT_APPLICABLE_ROM_ABSENT)));
+        FeatureCatalog.FeatureSpec aiBatterySpec = null;
+        for (FeatureCatalog.FeatureSpec spec : FeatureCatalog.forGroup(
+                FeatureCatalog.GROUP_FAST_CLEAR)) {
+            if (HookTargetIds.ATHENA_AI_BATTERY_CLEAR.equals(spec.hookTargetId)) {
+                aiBatterySpec = spec;
+                break;
+            }
+        }
+        assertEquals(0, message(
+                rows, true, REVISION, java.util.Collections.singletonList(aiBatterySpec)));
+    }
+
     private static int message(
             List<DiagnosticsHookState> rows,
             boolean serviceConnected,
@@ -89,7 +108,12 @@ public final class FeatureApplyStatusTest {
                 process(ModuleRuntimeStatus.featuresInstalled(BuildConfig.VERSION_CODE)),
                 config(REVISION),
                 hook(HookTargetIds.FAST_CLEAR_DISPATCH, fastClearStatus),
-                hook(HookTargetIds.TOURNAMENT, tournamentStatus)));
+                hook(HookTargetIds.TOURNAMENT, tournamentStatus),
+                hook(HookTargetIds.ATHENA_ONEKEY_BG, "INSTALLED"),
+                hook(HookTargetIds.ATHENA_DEEP_CLEAR, "INSTALLED"),
+                hook(HookTargetIds.ATHENA_AI_BATTERY_CLEAR,
+                        HookTargetIds.STATUS_NOT_APPLICABLE_ROM_ABSENT),
+                hook(HookTargetIds.ATHENA_EXTERNAL_CLEAR, "INSTALLED")));
     }
 
     private static DiagnosticsHookState process(String status) {

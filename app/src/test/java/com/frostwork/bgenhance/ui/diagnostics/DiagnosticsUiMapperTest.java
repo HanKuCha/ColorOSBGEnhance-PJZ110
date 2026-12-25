@@ -592,6 +592,62 @@ public final class DiagnosticsUiMapperTest {
         assertEquals(DiagnosticsUiMapper.HookStatus.BOOTSTRAP_FAILED, row.status);
     }
 
+    @Test
+    public void notApplicableHookTargetsAreOmittedFromHookStatusRows() {
+        DiagnosticsHookState absent = hookState(
+                DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
+                HookTargetIds.ATHENA_AI_BATTERY_CLEAR,
+                "current_boot",
+                HookTargetIds.STATUS_NOT_APPLICABLE_ROM_ABSENT,
+                0L);
+
+        List<DiagnosticsUiMapper.HookTargetRow> rows = mapper.mapHookTargets(
+                DiagnosticsDataSource.HookStatePage.success(
+                        Collections.singletonList(absent)),
+                "current_boot");
+
+        assertEquals(DiagnosticsHookCatalog.all().size() - 1, rows.size());
+        for (DiagnosticsUiMapper.HookTargetRow row : rows) {
+            assertFalse(HookTargetIds.ATHENA_AI_BATTERY_CLEAR.equals(row.hookTargetId));
+        }
+    }
+
+    @Test
+    public void emptyCurrentBootIdFailsClosedWithoutLeakingStaleHooks() {
+        DiagnosticsHookState stale = hookState(
+                DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
+                HookTargetIds.OGUARD_KILL,
+                "previous_boot",
+                "INSTALLED",
+                99L);
+
+        List<DiagnosticsUiMapper.HookTargetRow> rows = mapper.mapHookTargets(
+                DiagnosticsDataSource.HookStatePage.success(
+                        Collections.singletonList(stale)),
+                "");
+
+        DiagnosticsUiMapper.HookTargetRow killRow = findHook(rows, HookTargetIds.OGUARD_KILL);
+        assertFalse(killRow.reported);
+        assertEquals(DiagnosticsUiMapper.HookStatus.MISSING, killRow.status);
+    }
+
+    @Test
+    public void mappedRowsSupportValueEqualityForDiffUtil() {
+        DiagnosticsHookState state = hookState(
+                DiagnosticsHookCatalog.PROCESS_SYSTEM_SERVER,
+                HookTargetIds.OGUARD_KILL,
+                "current_boot",
+                "INSTALLED",
+                5L);
+        DiagnosticsDataSource.HookStatePage page = DiagnosticsDataSource.HookStatePage.success(
+                Collections.singletonList(state));
+        List<DiagnosticsUiMapper.HookTargetRow> first =
+                mapper.mapHookTargets(page, "current_boot");
+        List<DiagnosticsUiMapper.HookTargetRow> second =
+                mapper.mapHookTargets(page, "current_boot");
+        assertEquals(first, second);
+    }
+
     private static String currentStage() {
         return ModuleRuntimeStatus.featuresInstalled(BuildConfig.VERSION_CODE);
     }

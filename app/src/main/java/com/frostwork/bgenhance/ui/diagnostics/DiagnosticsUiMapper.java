@@ -55,6 +55,7 @@ public final class DiagnosticsUiMapper {
         VERSION_MISMATCH,
         FAILED,
         UNSUPPORTED,
+        NOT_APPLICABLE,
         SKIPPED,
         PENDING,
         UNKNOWN,
@@ -107,6 +108,41 @@ public final class DiagnosticsUiMapper {
 
         public boolean isEmpty() {
             return observed == 0L && rawHits == 0L;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof Metrics)) return false;
+            Metrics that = (Metrics) other;
+            return observed == that.observed
+                    && blocked == that.blocked
+                    && passed == that.passed
+                    && observedOnly == that.observedOnly
+                    && recovered == that.recovered
+                    && noActionNeeded == that.noActionNeeded
+                    && safetyAborted == that.safetyAborted
+                    && applied == that.applied
+                    && throttleAllowed == that.throttleAllowed
+                    && throttleBlocked == that.throttleBlocked
+                    && unknownResult == that.unknownResult
+                    && throttled == that.throttled
+                    && failOpen == that.failOpen
+                    && rawHits == that.rawHits
+                    && identityResolved == that.identityResolved
+                    && latencyMicrosTotal == that.latencyMicrosTotal
+                    && latencyMicrosMax == that.latencyMicrosMax
+                    && firstAt == that.firstAt
+                    && lastAt == that.lastAt;
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(
+                    observed, blocked, passed, observedOnly, recovered, noActionNeeded,
+                    safetyAborted, applied, throttleAllowed, throttleBlocked, unknownResult,
+                    throttled, failOpen, rawHits, identityResolved, latencyMicrosTotal,
+                    latencyMicrosMax, firstAt, lastAt);
         }
     }
 
@@ -164,6 +200,32 @@ public final class DiagnosticsUiMapper {
             Metrics metrics = behaviors.get(behavior);
             return metrics == null ? zeroMetrics() : metrics;
         }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof ApplicationRow)) return false;
+            ApplicationRow that = (ApplicationRow) other;
+            return userId == that.userId
+                    && unidentified == that.unidentified
+                    && manageable == that.manageable
+                    && identityUid == that.identityUid
+                    && stableId.equals(that.stableId)
+                    && packageName.equals(that.packageName)
+                    && displayName.equals(that.displayName)
+                    && uidKind == that.uidKind
+                    && identityApplications.equals(that.identityApplications)
+                    && observedUids.equals(that.observedUids)
+                    && behaviors.equals(that.behaviors)
+                    && totals.equals(that.totals);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(
+                    stableId, packageName, userId, displayName, unidentified, manageable,
+                    identityUid, uidKind, identityApplications, observedUids, behaviors, totals);
+        }
     }
 
     public static final class BehaviorRow implements UiRow {
@@ -184,6 +246,23 @@ public final class DiagnosticsUiMapper {
         @Override
         public String stableId() {
             return stableId;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof BehaviorRow)) return false;
+            BehaviorRow that = (BehaviorRow) other;
+            return stableId.equals(that.stableId)
+                    && behavior == that.behavior
+                    && titleKey.equals(that.titleKey)
+                    && fallbackTitle.equals(that.fallbackTitle)
+                    && metrics.equals(that.metrics);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(stableId, behavior, titleKey, fallbackTitle, metrics);
         }
     }
 
@@ -213,6 +292,24 @@ public final class DiagnosticsUiMapper {
         @Override
         public String stableId() {
             return stableId;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof BehaviorDetailRow)) return false;
+            BehaviorDetailRow that = (BehaviorDetailRow) other;
+            return titleRes == that.titleRes
+                    && titleFormatRes == that.titleFormatRes
+                    && fallback == that.fallback
+                    && stableId.equals(that.stableId)
+                    && behavior == that.behavior
+                    && metrics.equals(that.metrics);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(stableId, behavior, titleRes, titleFormatRes, fallback, metrics);
         }
     }
 
@@ -272,6 +369,43 @@ public final class DiagnosticsUiMapper {
         @Override
         public String stableId() {
             return stableId;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof HookTargetRow)) return false;
+            HookTargetRow that = (HookTargetRow) other;
+            return reported == that.reported
+                    && lastHookAt == that.lastHookAt
+                    && lastEventAt == that.lastEventAt
+                    && rawHitCount == that.rawHitCount
+                    && parsedCount == that.parsedCount
+                    && identityResolvedCount == that.identityResolvedCount
+                    && configRevision == that.configRevision
+                    && policyRevision == that.policyRevision
+                    && updatedAt == that.updatedAt
+                    && countsConsistent == that.countsConsistent
+                    && stableId.equals(that.stableId)
+                    && hookTargetId.equals(that.hookTargetId)
+                    && expectedProcessId.equals(that.expectedProcessId)
+                    && titleKey.equals(that.titleKey)
+                    && fallbackTitle.equals(that.fallbackTitle)
+                    && kind == that.kind
+                    && status == that.status
+                    && installStatus.equals(that.installStatus)
+                    && featureId.equals(that.featureId)
+                    && bootId.equals(that.bootId)
+                    && lastError.equals(that.lastError);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(
+                    stableId, hookTargetId, expectedProcessId, titleKey, fallbackTitle, kind,
+                    reported, status, installStatus, featureId, bootId, lastHookAt, lastEventAt,
+                    rawHitCount, parsedCount, identityResolvedCount, configRevision, policyRevision,
+                    lastError, updatedAt, countsConsistent);
         }
     }
 
@@ -536,11 +670,18 @@ public final class DiagnosticsUiMapper {
     }
 
     public List<HookTargetRow> mapHookTargets(DiagnosticsDataSource.HookStatePage page) {
-        return mapHookTargets(page, "");
+        return mapHookTargetsInternal(page, "", false);
     }
 
     public List<HookTargetRow> mapHookTargets(
             DiagnosticsDataSource.HookStatePage page, String currentBootId) {
+        return mapHookTargetsInternal(page, currentBootId, true);
+    }
+
+    private List<HookTargetRow> mapHookTargetsInternal(
+            DiagnosticsDataSource.HookStatePage page,
+            String currentBootId,
+            boolean requireBootId) {
         Objects.requireNonNull(page, "page");
         if (!page.isSuccessful()) {
             throw new IllegalArgumentException(
@@ -549,16 +690,18 @@ public final class DiagnosticsUiMapper {
 
         LinkedHashMap<String, DiagnosticsHookState> byIdentity = new LinkedHashMap<>();
         String expectedBootId = currentBootId == null ? "" : currentBootId.trim();
-        for (DiagnosticsHookState state : page.items) {
-            if (state == null) continue;
-            if (!expectedBootId.isEmpty() && !expectedBootId.equals(state.bootId)) continue;
-            DiagnosticsHookCatalog.Entry entry = DiagnosticsHookCatalog.find(
-                    state.processId, state.hookTargetId);
-            if (entry == null) continue;
-            String key = identity(entry.expectedProcessId, entry.hookTargetId);
-            DiagnosticsHookState previous = byIdentity.get(key);
-            if (previous == null || compareState(state, previous) > 0) {
-                byIdentity.put(key, state);
+        if (!requireBootId || !expectedBootId.isEmpty()) {
+            for (DiagnosticsHookState state : page.items) {
+                if (state == null) continue;
+                if (requireBootId && !expectedBootId.equals(state.bootId)) continue;
+                DiagnosticsHookCatalog.Entry entry = DiagnosticsHookCatalog.find(
+                        state.processId, state.hookTargetId);
+                if (entry == null) continue;
+                String key = identity(entry.expectedProcessId, entry.hookTargetId);
+                DiagnosticsHookState previous = byIdentity.get(key);
+                if (previous == null || compareState(state, previous) > 0) {
+                    byIdentity.put(key, state);
+                }
             }
         }
 
@@ -566,10 +709,12 @@ public final class DiagnosticsUiMapper {
         int localConfigRevision = localConfigRevisionSupplier.getAsInt();
         long localPolicyRevision = localPolicyRevisionSupplier.getAsLong();
         for (DiagnosticsHookCatalog.Entry entry : DiagnosticsHookCatalog.all()) {
-            result.add(new HookTargetRow(entry,
+            HookTargetRow row = new HookTargetRow(entry,
                     byIdentity.get(identity(entry.expectedProcessId, entry.hookTargetId)),
                     localConfigRevision,
-                    localPolicyRevision));
+                    localPolicyRevision);
+            if (row.status == HookStatus.NOT_APPLICABLE) continue;
+            result.add(row);
         }
         return immutable(result);
     }
@@ -618,6 +763,7 @@ public final class DiagnosticsUiMapper {
         if (value.startsWith("BOOTSTRAP_FAILED")) return HookStatus.BOOTSTRAP_FAILED;
         if (value.startsWith("FAILED")) return HookStatus.FAILED;
         if (value.startsWith("UNSUPPORTED")) return HookStatus.UNSUPPORTED;
+        if (value.startsWith("NOT_APPLICABLE")) return HookStatus.NOT_APPLICABLE;
         if (value.startsWith("SKIPPED")) return HookStatus.SKIPPED;
         if (value.startsWith("PENDING")) return HookStatus.PENDING;
         return HookStatus.UNKNOWN;

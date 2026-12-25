@@ -15,6 +15,8 @@ import java.util.Set;
 final class HomeDiagnosticsStatus {
     enum Activation { ACTIVE, PARTIAL, INACTIVE }
 
+    enum HeadlineState { ACTIVE, SYNCING, RESTART_REQUIRED, PARTIAL, INACTIVE }
+
     private enum IdentityStatus { READY, PENDING, FAILED, MISSING }
 
     private static final Set<String> PRIMARY_HOOKS = Set.of(
@@ -31,6 +33,7 @@ final class HomeDiagnosticsStatus {
     final boolean systemIdentityError;
     final boolean enabledOptionalHooksReady;
     private final Set<String> unavailablePrimaryHooks;
+    private final Set<String> notApplicableHooks;
 
     private HomeDiagnosticsStatus(
             Activation activation,
@@ -41,7 +44,8 @@ final class HomeDiagnosticsStatus {
             boolean systemIdentityReady,
             boolean systemIdentityError,
             boolean enabledOptionalHooksReady,
-            Set<String> unavailablePrimaryHooks) {
+            Set<String> unavailablePrimaryHooks,
+            Set<String> notApplicableHooks) {
         this.activation = activation;
         this.installedPrimaryHooks = installedPrimaryHooks;
         this.systemProcessReady = systemProcessReady;
@@ -52,6 +56,8 @@ final class HomeDiagnosticsStatus {
         this.enabledOptionalHooksReady = enabledOptionalHooksReady;
         this.unavailablePrimaryHooks = Collections.unmodifiableSet(
                 new HashSet<>(unavailablePrimaryHooks));
+        this.notApplicableHooks = Collections.unmodifiableSet(
+                new HashSet<>(notApplicableHooks));
     }
 
     static HomeDiagnosticsStatus evaluate(
@@ -92,6 +98,7 @@ final class HomeDiagnosticsStatus {
         IdentityStatus systemIdentity = IdentityStatus.MISSING;
         Set<String> installedHooks = new HashSet<>();
         Set<String> unavailableHooks = new HashSet<>();
+        Set<String> notApplicableHooks = new HashSet<>();
         Set<String> enabledOptionalHooks = enabledOptionalHooks(enabledHookTargets);
 
         if (rows != null && currentBootId != null && !currentBootId.isEmpty()) {
@@ -125,14 +132,24 @@ final class HomeDiagnosticsStatus {
                     } else if (installStatus.startsWith("FAILED")
                             || installStatus.startsWith("UNSUPPORTED")) {
                         unavailableHooks.add(row.hookTargetId);
+                    } else if (installStatus.startsWith("NOT_APPLICABLE")) {
+                        notApplicableHooks.add(row.hookTargetId);
                     }
                 }
             }
         }
         unavailableHooks.removeAll(installedHooks);
+        notApplicableHooks.removeAll(installedHooks);
+        notApplicableHooks.removeAll(unavailableHooks);
         Set<String> unavailablePrimaryHooks = new HashSet<>(unavailableHooks);
         unavailablePrimaryHooks.retainAll(PRIMARY_HOOKS);
-        boolean optionalHooksReady = installedHooks.containsAll(enabledOptionalHooks);
+        boolean optionalHooksReady = true;
+        for (String target : enabledOptionalHooks) {
+            if (!installedHooks.contains(target) && !notApplicableHooks.contains(target)) {
+                optionalHooksReady = false;
+                break;
+            }
+        }
 
         Activation activation;
         if (systemReady
@@ -156,7 +173,36 @@ final class HomeDiagnosticsStatus {
                 systemIdentity == IdentityStatus.READY,
                 systemIdentity == IdentityStatus.FAILED,
                 optionalHooksReady,
-                unavailablePrimaryHooks);
+                unavailablePrimaryHooks,
+                notApplicableHooks);
+    }
+
+    boolean isHookNotApplicable(String hookTargetId) {
+        return hookTargetId != null && notApplicableHooks.contains(hookTargetId);
+    }
+
+    HeadlineState headlineState(
+            boolean serviceConnected,
+            boolean localConfigSynced,
+            boolean localConfigError) {
+        if (activation == Activation.INACTIVE) return HeadlineState.INACTIVE;
+        if (hasConfigError()
+                || localConfigError
+                || hasIdentityError()
+                || hasExplicitlyUnavailablePrimaryHook()) {
+            return HeadlineState.PARTIAL;
+        }
+        if (!systemProcessReady) return HeadlineState.RESTART_REQUIRED;
+        if (installedPrimaryHooks < PRIMARY_HOOKS.size() || !enabledOptionalHooksReady) {
+            return HeadlineState.PARTIAL;
+        }
+        if (!systemIdentityReady
+                || !serviceConnected
+                || !localConfigSynced
+                || !systemConfigSynced) {
+            return HeadlineState.SYNCING;
+        }
+        return HeadlineState.ACTIVE;
     }
 
     boolean hasConfigError() {

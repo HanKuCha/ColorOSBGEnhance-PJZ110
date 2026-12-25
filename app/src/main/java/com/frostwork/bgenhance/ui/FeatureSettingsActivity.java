@@ -5,6 +5,7 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import com.frostwork.bgenhance.ModuleApplication;
 import com.frostwork.bgenhance.ModuleSettings;
@@ -26,6 +27,7 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
     private boolean masterEnabled;
     private HookStatusViewModel hookStatusViewModel;
     private HookStatusViewModel.State hookStatus;
+    private AlertDialog activeDialog;
     private final Runnable settledHookRefresh = () -> {
         if (!isFinishing() && !isDestroyed() && hookStatusViewModel != null) {
             hookStatusViewModel.refresh();
@@ -34,7 +36,7 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
     private final ModuleApplication.StateListener moduleStateListener = () ->
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                updateEffectNotice(FeatureCatalog.forGroup(group));
+                updateEffectNotice(visibleSpecs());
                 if (container != null) {
                     container.removeCallbacks(settledHookRefresh);
                     container.postDelayed(settledHookRefresh, 1_200L);
@@ -95,6 +97,7 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
     protected void onDestroy() {
         ModuleApplication.removeStateListener(moduleStateListener);
         if (container != null) container.removeCallbacks(settledHookRefresh);
+        dismissActiveDialog();
         if (hookStatusViewModel != null) hookStatusViewModel.close();
         super.onDestroy();
     }
@@ -102,7 +105,7 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
     private void buildRows() {
         if (container == null) return;
         container.removeAllViews();
-        List<FeatureCatalog.FeatureSpec> specs = FeatureCatalog.forGroup(group);
+        List<FeatureCatalog.FeatureSpec> specs = visibleSpecs();
         masterEnabled = ModuleSettings.getLocalBoolean(this, ModuleSettings.KEY_MASTER_ENABLE);
         masterDisabledBanner.setVisibility(masterEnabled ? View.GONE : View.VISIBLE);
         ((TextView) findViewById(R.id.banner_dry_run)).setVisibility(
@@ -115,6 +118,18 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
             addRiskSection(section, sectionIndex < sections.size() - 1);
         }
         updateEffectNotice(specs);
+    }
+
+    private List<FeatureCatalog.FeatureSpec> visibleSpecs() {
+        List<FeatureCatalog.FeatureSpec> all = FeatureCatalog.forGroup(group);
+        if (hookStatus == null) return all;
+        List<FeatureCatalog.FeatureSpec> visible = new ArrayList<>(all.size());
+        for (FeatureCatalog.FeatureSpec spec : all) {
+            if (spec != null && !hookStatus.isNotApplicable(spec.hookTargetId)) {
+                visible.add(spec);
+            }
+        }
+        return visible;
     }
 
     private List<List<FeatureCatalog.FeatureSpec>> groupByRisk(
@@ -193,37 +208,60 @@ public final class FeatureSettingsActivity extends AppCompatActivity {
         if (checked && FeatureCatalog.needsRiskConfirmation(spec)
                 && !ModuleSettings.prefs(this).getBoolean(
                         FeatureCatalog.riskConfirmationKey(spec), false)) {
-            new MaterialAlertDialogBuilder(this)
+            dismissActiveDialog();
+            AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                     .setTitle(getString(R.string.risk_dialog_title, getString(spec.titleRes)))
                     .setMessage(R.string.risk_dialog_message)
-                    .setNegativeButton(R.string.cancel, (dialog, which) -> row.setCheckedSilently(false))
-                    .setPositiveButton(R.string.enable_anyway, (dialog, which) -> {
+                    .setNegativeButton(R.string.cancel, (d, which) -> {
+                        if (!isFinishing() && !isDestroyed()) buildRows();
+                    })
+                    .setPositiveButton(R.string.enable_anyway, (d, which) -> {
+                        if (isFinishing() || isDestroyed()) return;
                         ModuleSettings.prefs(this).edit()
                                 .putBoolean(FeatureCatalog.riskConfirmationKey(spec), true).apply();
-                        persist(spec, row, true);
+                        persist(spec, null, true);
                     })
-                    .setOnCancelListener(dialog -> row.setCheckedSilently(false))
-                    .show();
+                    .setOnCancelListener(d -> {
+                        if (!isFinishing() && !isDestroyed()) buildRows();
+                    })
+                    .create();
+            dialog.setOnDismissListener(d -> {
+                if (activeDialog == dialog) activeDialog = null;
+            });
+            activeDialog = dialog;
+            dialog.show();
             return;
         }
         persist(spec, row, checked);
     }
 
     private void persist(FeatureCatalog.FeatureSpec spec, SettingSwitchRow row, boolean checked) {
-        row.setCheckedSilently(checked);
+        if (row != null) row.setCheckedSilently(checked);
         if (!isCustomMode()) {
-            row.setCheckedSilently(!checked);
+            if (row != null) row.setCheckedSilently(!checked);
             Toast.makeText(this, R.string.custom_mode_required, Toast.LENGTH_SHORT).show();
             finish();
             return;
         }
         boolean saved = ModuleSettings.setBoolean(this, spec.prefKey, checked);
-        row.setCheckedSilently(ModuleSettings.getLocalBoolean(this, spec.prefKey));
-        if (isExplicitlyUnsupported(spec)) row.showUnsupported(row.isChecked());
+        boolean persisted = ModuleSettings.getLocalBoolean(this, spec.prefKey);
+        if (row != null) {
+            row.setCheckedSilently(persisted);
+            if (isExplicitlyUnsupported(spec)) row.showUnsupported(row.isChecked());
+        } else {
+            buildRows();
+        }
         Snackbar.make(findViewById(android.R.id.content),
                 saved ? R.string.settings_saved : R.string.settings_save_failed,
                 saved ? Snackbar.LENGTH_SHORT : Snackbar.LENGTH_LONG).show();
-        updateEffectNotice(FeatureCatalog.forGroup(group));
+        updateEffectNotice(visibleSpecs());
+    }
+
+    private void dismissActiveDialog() {
+        if (activeDialog != null) {
+            if (activeDialog.isShowing()) activeDialog.dismiss();
+            activeDialog = null;
+        }
     }
 
     private void updateEffectNotice(List<FeatureCatalog.FeatureSpec> specs) {

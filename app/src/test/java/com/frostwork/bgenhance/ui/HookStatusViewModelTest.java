@@ -102,7 +102,7 @@ public final class HookStatusViewModelTest {
         source.future.complete(page(
                 hook(CURRENT_BOOT, HookTargetIds.ATHENA_PERIODIC, "FAILED"),
                 DiagnosticsHookState.builder()
-                        .processId(BridgeContract.PROCESS_SYSTEM_SERVER)
+                        .processId(BridgeContract.PROCESS_ATHENA)
                         .hookTargetId(HookTargetIds.ATHENA_PERIODIC)
                         .installStatus("INSTALLED")
                         .bootId(CURRENT_BOOT)
@@ -110,6 +110,25 @@ public final class HookStatusViewModelTest {
 
         assertEquals(HookStatusViewModel.Installation.FAILED,
                 last(states).installation(HookTargetIds.ATHENA_PERIODIC));
+    }
+
+    @Test
+    public void notApplicableHookIsNeverReportedAsExplicitlyUnavailable() {
+        Source source = new Source();
+        List<HookStatusViewModel.State> states = new ArrayList<>();
+        HookStatusViewModel viewModel = viewModel(source, states);
+
+        viewModel.refresh();
+        source.future.complete(page(
+                hook(CURRENT_BOOT, HookTargetIds.ATHENA_AI_BATTERY_CLEAR,
+                        HookTargetIds.STATUS_NOT_APPLICABLE_ROM_ABSENT)));
+
+        HookStatusViewModel.State state = last(states);
+        assertEquals(HookStatusViewModel.Installation.NOT_APPLICABLE,
+                state.installation(HookTargetIds.ATHENA_AI_BATTERY_CLEAR));
+        assertTrue(state.isNotApplicable(HookTargetIds.ATHENA_AI_BATTERY_CLEAR));
+        assertTrue(state.isInstalledOrNotApplicable(HookTargetIds.ATHENA_AI_BATTERY_CLEAR));
+        assertFalse(state.isExplicitlyUnavailable(HookTargetIds.ATHENA_AI_BATTERY_CLEAR));
     }
 
     @Test

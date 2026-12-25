@@ -354,6 +354,11 @@ final class DiagnosticsRowsAdapter
                     backgroundRes = R.drawable.bg_diagnostics_status_warning;
                     colorRes = R.color.banner_warning_text;
                     break;
+                case NOT_APPLICABLE:
+                    textRes = R.string.diagnostics_status_not_applicable;
+                    backgroundRes = R.drawable.bg_residency_badge_neutral;
+                    colorRes = R.color.chip_text;
+                    break;
                 case SKIPPED:
                     textRes = R.string.diagnostics_status_skipped;
                     backgroundRes = R.drawable.bg_residency_badge_neutral;
@@ -472,6 +477,10 @@ final class DiagnosticsRowsAdapter
                 return R.string.diagnostics_hook_bridge_startup;
             }
             if (HookTargetIds.ATHENA_PERIODIC.equals(target)) return R.string.periodic_title;
+            if (HookTargetIds.ATHENA_ONEKEY_BG.equals(target)) return R.string.athena_onekey_bg_title;
+            if (HookTargetIds.ATHENA_DEEP_CLEAR.equals(target)) return R.string.athena_deep_clear_title;
+            if (HookTargetIds.ATHENA_AI_BATTERY_CLEAR.equals(target)) return R.string.athena_ai_battery_clear_title;
+            if (HookTargetIds.ATHENA_EXTERNAL_CLEAR.equals(target)) return R.string.athena_external_clear_title;
             if (HookTargetIds.OGUARD_KILL.equals(target)) return R.string.oguard_kill_title;
             if (HookTargetIds.OGUARD_FORCE_STOP.equals(target)) return R.string.oguard_stop_title;
             if (HookTargetIds.FAST_CLEAR_DISPATCH.equals(target)) return R.string.fast_clear_nav_title;
@@ -481,6 +490,7 @@ final class DiagnosticsRowsAdapter
             if (HookTargetIds.OSENSE_PROCESS_KILL.equals(target)) return R.string.osense_per_process_title;
             if (HookTargetIds.HANS_FREEZE_DISPATCH.equals(target)) return R.string.freeze_nav_title;
             if (HookTargetIds.HANS_FAST_FREEZE_DISPATCH.equals(target)) return R.string.hans_fast_freeze_support_title;
+            if (HookTargetIds.ANDROID_FREEZE.equals(target)) return R.string.android_freeze_title;
             if (HookTargetIds.HANS_WAKE_DISPATCH.equals(target)) return R.string.hans_wake_support_title;
             if (HookTargetIds.ALARM_WAKE_DELIVERY.equals(target)) return R.string.alarm_wake_delivery_support_title;
             if (HookTargetIds.HANS_RESOURCE_DISPATCH.equals(target)) return R.string.hans_resource_support_title;
@@ -649,7 +659,8 @@ final class DiagnosticsRowsAdapter
 
         @Override
         public boolean areContentsTheSame(int oldPosition, int newPosition) {
-            return oldItems.get(oldPosition) == newItems.get(newPosition);
+            return java.util.Objects.equals(
+                    oldItems.get(oldPosition), newItems.get(newPosition));
         }
     }
 }

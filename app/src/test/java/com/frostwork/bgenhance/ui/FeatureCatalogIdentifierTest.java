@@ -33,7 +33,7 @@ public final class FeatureCatalogIdentifierTest {
                 count++;
             }
         }
-        assertEquals(12, count);
+        assertEquals(17, count);
     }
 
     @Test
@@ -43,7 +43,11 @@ public final class FeatureCatalogIdentifierTest {
                 HookTargetIds.FAST_CLEAR_DISPATCH,
                 HookTargetIds.FAST_CLEAR_DISPATCH,
                 HookTargetIds.FAST_CLEAR_DISPATCH,
-                HookTargetIds.TOURNAMENT);
+                HookTargetIds.TOURNAMENT,
+                HookTargetIds.ATHENA_ONEKEY_BG,
+                HookTargetIds.ATHENA_DEEP_CLEAR,
+                HookTargetIds.ATHENA_AI_BATTERY_CLEAR,
+                HookTargetIds.ATHENA_EXTERNAL_CLEAR);
         assertGroupTargets(FeatureCatalog.GROUP_MEMORY,
                 HookTargetIds.MEMORY_GUARD_DISPATCH,
                 HookTargetIds.MEMORY_GUARD_DISPATCH);
@@ -53,12 +57,14 @@ public final class FeatureCatalogIdentifierTest {
                 HookTargetIds.OSENSE_PROCESS_KILL);
         assertGroupTargets(FeatureCatalog.GROUP_FREEZE,
                 HookTargetIds.HANS_FREEZE_DISPATCH,
-                HookTargetIds.HANS_FREEZE_DISPATCH);
+                HookTargetIds.HANS_FREEZE_DISPATCH,
+                HookTargetIds.ANDROID_FREEZE);
 
         List<FeatureCatalog.FeatureSpec> freeze =
                 FeatureCatalog.forGroup(FeatureCatalog.GROUP_FREEZE);
         assertFalse(freeze.get(0).diagnosticOnly);
         assertFalse(freeze.get(1).diagnosticOnly);
+        assertFalse(freeze.get(2).diagnosticOnly);
     }
 
     private static void assertGroupTargets(String group, String... expected) {

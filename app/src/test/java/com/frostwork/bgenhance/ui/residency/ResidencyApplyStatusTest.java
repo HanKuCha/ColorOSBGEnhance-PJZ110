@@ -94,6 +94,23 @@ public final class ResidencyApplyStatusTest {
     }
 
     @Test
+    public void notApplicableHookDoesNotMakeResidencyPartial() {
+        List<DiagnosticsHookState> rows = completeRows(7);
+        rows.add(DiagnosticsHookState.builder()
+                .processId(BridgeContract.PROCESS_SYSTEM_SERVER)
+                .hookTargetId(HookTargetIds.ATHENA_AI_BATTERY_CLEAR)
+                .installStatus(HookTargetIds.STATUS_NOT_APPLICABLE_ROM_ABSENT)
+                .bootId(CURRENT_BOOT)
+                .build());
+
+        HookStatusViewModel.State state = ready(rows);
+        assertEquals(R.string.residency_apply_without_restart,
+                ResidencyApplyStatus.message(
+                        state, true, false, 7, 4L, true, true,
+                        Collections.singleton(HookTargetIds.ATHENA_AI_BATTERY_CLEAR)));
+    }
+
+    @Test
     public void missingCurrentBootProcessRequiresActivationOrRestart() {
         HookStatusViewModel.State empty = ready(new ArrayList<>());
         assertEquals(R.string.residency_apply_after_activation,

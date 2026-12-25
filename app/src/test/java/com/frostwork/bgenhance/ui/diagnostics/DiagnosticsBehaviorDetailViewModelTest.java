@@ -43,7 +43,7 @@ public final class DiagnosticsBehaviorDetailViewModelTest {
 
         assertEquals(DiagnosticsBehaviorDetailViewModel.Status.CONTENT,
                 viewModel.state().status);
-        assertEquals(17, viewModel.state().items.size());
+        assertEquals(21, viewModel.state().items.size());
         assertEquals(0L, viewModel.state().totals.observed);
 
         viewModel.refresh();

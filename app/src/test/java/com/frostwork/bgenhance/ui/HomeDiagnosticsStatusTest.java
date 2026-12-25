@@ -303,6 +303,63 @@ public final class HomeDiagnosticsStatusTest {
         assertFalse(differentVersion.systemProcessReady);
     }
 
+    @Test
+    public void notApplicableOptionalHookProducesZeroWarningsAndStaysActive() {
+        HomeDiagnosticsStatus status = HomeDiagnosticsStatus.evaluate(
+                Arrays.asList(
+                        process(BridgeContract.PROCESS_SYSTEM_SERVER,
+                                currentStage(), CURRENT_BOOT),
+                        config(BridgeContract.PROCESS_SYSTEM_SERVER, 8),
+                        identity(BridgeContract.PROCESS_SYSTEM_SERVER, 8, 2),
+                        hook(HookTargetIds.OGUARD_KILL, "INSTALLED"),
+                        hook(HookTargetIds.OGUARD_FORCE_STOP, "INSTALLED"),
+                        hook(HookTargetIds.ATHENA_PERIODIC, "INSTALLED"),
+                        hook(HookTargetIds.ATHENA_AI_BATTERY_CLEAR,
+                                HookTargetIds.STATUS_NOT_APPLICABLE_ROM_ABSENT)),
+                CURRENT_BOOT,
+                8,
+                2L,
+                BuildConfig.VERSION_CODE,
+                Set.of(HookTargetIds.ATHENA_AI_BATTERY_CLEAR));
+
+        assertEquals(HomeDiagnosticsStatus.Activation.ACTIVE, status.activation);
+        assertTrue(status.enabledOptionalHooksReady);
+        assertTrue(status.isHookNotApplicable(HookTargetIds.ATHENA_AI_BATTERY_CLEAR));
+        assertEquals(0, status.effectNotice(true, true, false));
+        assertEquals(HomeDiagnosticsStatus.HeadlineState.ACTIVE,
+                status.headlineState(true, true, false));
+    }
+
+    @Test
+    public void headlineStateSeparatesSyncingAndRestartFromPartialFailure() {
+        HomeDiagnosticsStatus syncingConfig = HomeDiagnosticsStatus.evaluate(
+                Arrays.asList(
+                        process(BridgeContract.PROCESS_SYSTEM_SERVER,
+                                currentStage(), CURRENT_BOOT),
+                        config(BridgeContract.PROCESS_SYSTEM_SERVER, 7),
+                        identity(BridgeContract.PROCESS_SYSTEM_SERVER, 7, 2),
+                        hook(HookTargetIds.OGUARD_KILL, "INSTALLED"),
+                        hook(HookTargetIds.OGUARD_FORCE_STOP, "INSTALLED"),
+                        hook(HookTargetIds.ATHENA_PERIODIC, "INSTALLED")),
+                CURRENT_BOOT,
+                8,
+                2L,
+                BuildConfig.VERSION_CODE);
+        assertEquals(HomeDiagnosticsStatus.HeadlineState.SYNCING,
+                syncingConfig.headlineState(true, true, false));
+
+        HomeDiagnosticsStatus restartNeeded = HomeDiagnosticsStatus.evaluate(
+                Collections.singletonList(process(
+                        BridgeContract.PROCESS_SYSTEM_SERVER,
+                        ModuleRuntimeStatus.featuresInstalled(BuildConfig.VERSION_CODE + 1),
+                        CURRENT_BOOT)),
+                CURRENT_BOOT,
+                8,
+                BuildConfig.VERSION_CODE);
+        assertEquals(HomeDiagnosticsStatus.HeadlineState.RESTART_REQUIRED,
+                restartNeeded.headlineState(true, true, false));
+    }
+
     private static String currentStage() {
         return ModuleRuntimeStatus.featuresInstalled(BuildConfig.VERSION_CODE);
     }

@@ -63,7 +63,25 @@ public final class FeatureCatalog {
                     R.string.fast_ai_summary, R.string.fast_ai_detail, Risk.HIGH, true, false),
             new FeatureSpec(FeatureIds.TOURNAMENT, HookTargetIds.TOURNAMENT,
                     ModuleSettings.KEY_TOURNAMENT, R.string.tournament_title,
-                    R.string.tournament_summary, R.string.tournament_detail, Risk.HIGH, false, false)
+                    R.string.tournament_summary, R.string.tournament_detail, Risk.HIGH, false, false),
+            new FeatureSpec(FeatureIds.ATHENA_ONEKEY_BG, HookTargetIds.ATHENA_ONEKEY_BG,
+                    ModuleSettings.KEY_ATHENA_ONEKEY_BG, R.string.athena_onekey_bg_title,
+                    R.string.athena_onekey_bg_summary, R.string.athena_onekey_bg_detail,
+                    Risk.HIGH, false, false),
+            new FeatureSpec(FeatureIds.ATHENA_DEEP_CLEAR, HookTargetIds.ATHENA_DEEP_CLEAR,
+                    ModuleSettings.KEY_ATHENA_DEEP_CLEAR, R.string.athena_deep_clear_title,
+                    R.string.athena_deep_clear_summary, R.string.athena_deep_clear_detail,
+                    Risk.HIGH, false, false),
+            new FeatureSpec(FeatureIds.ATHENA_AI_BATTERY_CLEAR, HookTargetIds.ATHENA_AI_BATTERY_CLEAR,
+                    ModuleSettings.KEY_ATHENA_AI_BATTERY_CLEAR,
+                    R.string.athena_ai_battery_clear_title,
+                    R.string.athena_ai_battery_clear_summary,
+                    R.string.athena_ai_battery_clear_detail,
+                    Risk.HIGH, false, false),
+            new FeatureSpec(FeatureIds.ATHENA_EXTERNAL_CLEAR, HookTargetIds.ATHENA_EXTERNAL_CLEAR,
+                    ModuleSettings.KEY_ATHENA_EXTERNAL_CLEAR, R.string.athena_external_clear_title,
+                    R.string.athena_external_clear_summary, R.string.athena_external_clear_detail,
+                    Risk.HIGH, false, false)
     );
 
     private static final List<FeatureSpec> MEMORY = Arrays.asList(
@@ -93,7 +111,11 @@ public final class FeatureCatalog {
                     R.string.hans_summary, R.string.hans_detail, Risk.VERY_HIGH, false, false),
             new FeatureSpec(FeatureIds.SUPER_FREEZE, HookTargetIds.HANS_FREEZE_DISPATCH,
                     ModuleSettings.KEY_SUPER_FREEZE, R.string.super_freeze_title,
-                    R.string.super_freeze_summary, R.string.super_freeze_detail, Risk.VERY_HIGH, true, false)
+                    R.string.super_freeze_summary, R.string.super_freeze_detail, Risk.VERY_HIGH, true, false),
+            new FeatureSpec(FeatureIds.ANDROID_FREEZE, HookTargetIds.ANDROID_FREEZE,
+                    ModuleSettings.KEY_ANDROID_FREEZE, R.string.android_freeze_title,
+                    R.string.android_freeze_summary, R.string.android_freeze_detail,
+                    Risk.HIGH, false, false)
     );
 
     public static List<FeatureSpec> forGroup(String group) {

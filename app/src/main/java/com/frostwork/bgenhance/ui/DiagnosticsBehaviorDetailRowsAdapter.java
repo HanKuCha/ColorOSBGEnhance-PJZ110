@@ -127,7 +127,8 @@ final class DiagnosticsBehaviorDetailRowsAdapter
 
         @Override
         public boolean areContentsTheSame(int oldPosition, int newPosition) {
-            return oldItems.get(oldPosition) == newItems.get(newPosition);
+            return java.util.Objects.equals(
+                    oldItems.get(oldPosition), newItems.get(newPosition));
         }
     }
 }

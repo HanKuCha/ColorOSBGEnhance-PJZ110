@@ -21,7 +21,7 @@ public final class HookStatusViewModel implements AutoCloseable {
 
     public enum Status { IDLE, LOADING, READY, ERROR }
 
-    public enum Installation { INSTALLED, FAILED, UNSUPPORTED, UNKNOWN }
+    public enum Installation { INSTALLED, FAILED, UNSUPPORTED, NOT_APPLICABLE, UNKNOWN }
 
     public enum Identity { READY, PENDING, FAILED, MISSING }
 
@@ -185,6 +185,7 @@ public final class HookStatusViewModel implements AutoCloseable {
             }
             boolean failed = false;
             boolean unsupported = false;
+            boolean notApplicable = false;
             String expectedProcessId = HookTargetIds.expectedProcessId(hookTargetId);
             for (DiagnosticsHookState row : rows) {
                 if (!hookTargetId.equals(row.hookTargetId)) continue;
@@ -194,14 +195,26 @@ public final class HookStatusViewModel implements AutoCloseable {
                 if (value.startsWith("INSTALLED")) return Installation.INSTALLED;
                 if (value.startsWith("FAILED")) failed = true;
                 if (value.startsWith("UNSUPPORTED")) unsupported = true;
+                if (value.startsWith("NOT_APPLICABLE")) notApplicable = true;
             }
             if (failed) return Installation.FAILED;
             if (unsupported) return Installation.UNSUPPORTED;
+            if (notApplicable) return Installation.NOT_APPLICABLE;
             return Installation.UNKNOWN;
         }
 
         public boolean isInstalled(String hookTargetId) {
             return installation(hookTargetId) == Installation.INSTALLED;
+        }
+
+        public boolean isNotApplicable(String hookTargetId) {
+            return installation(hookTargetId) == Installation.NOT_APPLICABLE;
+        }
+
+        public boolean isInstalledOrNotApplicable(String hookTargetId) {
+            Installation installation = installation(hookTargetId);
+            return installation == Installation.INSTALLED
+                    || installation == Installation.NOT_APPLICABLE;
         }
 
         public boolean isExplicitlyUnavailable(String hookTargetId) {

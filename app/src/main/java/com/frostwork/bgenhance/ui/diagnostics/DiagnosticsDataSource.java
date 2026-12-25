@@ -156,6 +156,25 @@ public interface DiagnosticsDataSource extends AutoCloseable {
                         "manageable application identity must be confirmed");
             }
         }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof ResolvedApplication)) return false;
+            ResolvedApplication that = (ResolvedApplication) other;
+            return userId == that.userId
+                    && manageable == that.manageable
+                    && currentUser == that.currentUser
+                    && identityConfirmed == that.identityConfirmed
+                    && packageName.equals(that.packageName)
+                    && displayName.equals(that.displayName);
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(
+                    packageName, userId, displayName, manageable, currentUser, identityConfirmed);
+        }
     }
 
     final class UidResolution {
