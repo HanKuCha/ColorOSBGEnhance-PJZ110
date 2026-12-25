@@ -199,6 +199,35 @@ public final class HookConfigMirrorFallbackTest {
         assertEquals(calls, listCalls.get());
     }
 
+    @Test
+    public void idleMirrorPollingBacksOffAndResetsWhenNewRevisionArrives() throws Exception {
+        File remoteDir = tempFolder.newFolder("idle-backoff");
+        InMemoryPrefs stalePrefs = new InMemoryPrefs();
+        stalePrefs.putDocument(document(10L, 4L, true));
+
+        AtomicInteger listCalls = new AtomicInteger();
+        XposedModule module = fakeModule(
+                stalePrefs, remoteDir, listCalls, new AtomicInteger(), false);
+        HookConfig.setMirrorPollIntervalForTests(15L);
+        HookConfig.initialize(module, "android", "system_server");
+        waitUntil(() -> HookConfig.isReady() && HookConfig.revision() == 10, 2_000L);
+
+        // Idle polls should back off exponentially instead of staying pinned at base interval.
+        waitUntil(() -> HookConfig.currentMirrorPollDelayForTests() > 60L, 2_000L);
+        long backedOff = HookConfig.currentMirrorPollDelayForTests();
+        assertTrue("expected idle backoff delay > 60ms, got " + backedOff, backedOff > 60L);
+
+        // Publishing a newer mirror revision resets poll delay back to base interval.
+        RuntimeConfigDocument rev12 = document(12L, 5L, false);
+        RemoteConfigMirror.publish(
+                new RemoteConfigMirrorTest.DirectoryBackend(remoteDir),
+                rev12,
+                CODEC.encode(rev12));
+        waitUntil(() -> HookConfig.revision() == 12
+                && HookConfig.currentMirrorPollDelayForTests() < backedOff, 2_000L);
+        assertTrue(HookConfig.currentMirrorPollDelayForTests() < backedOff);
+    }
+
     private static RuntimeConfigDocument document(
             long revision, long policyRevision, boolean masterEnabled) {
         GlobalFeatureConfig global = new GlobalFeatureConfig(

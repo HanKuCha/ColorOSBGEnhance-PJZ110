@@ -109,6 +109,28 @@ public final class ModuleApplicationSyncTest {
 
         assertEquals("", ModuleApplication.publishMirrorBestEffort(
                 unsupported, rev10, encoded10, ""));
+        assertEquals(
+                ModuleApplication.MirrorOutcome.UNSUPPORTED,
+                ModuleApplication.publishMirrorWithStatus(unsupported, rev10, encoded10, "").outcome);
+    }
+
+    @Test
+    public void transientMirrorFailureMarksRetryNeededWithoutBreakingUnsupportedPath() {
+        RuntimeConfigDocument rev10 = sampleDocument(10L);
+        String encoded10 = CODEC.encode(rev10);
+        RemoteConfigMirror.WriterBackend failing = new RemoteConfigMirror.WriterBackend() {
+            @Override public String[] listFiles() { return new String[0]; }
+            @Override public ParcelFileDescriptor openFile(String name) {
+                throw new IllegalStateException("io_busy");
+            }
+            @Override public boolean deleteFile(String name) { return false; }
+        };
+
+        assertEquals(
+                ModuleApplication.MirrorOutcome.FAILED,
+                ModuleApplication.publishMirrorWithStatus(failing, rev10, encoded10, "").outcome);
+        assertTrue(ModuleApplication.shouldRetryConfigSync(true, 10, 10, "", true));
+        assertFalse(ModuleApplication.shouldRetryConfigSync(false, 10, 10, "", true));
     }
 
     private static RuntimeConfigDocument sampleDocument(long revision) {

@@ -55,7 +55,7 @@ public final class HookConfig {
     private static final long MAX_RETRY_DELAY_MS = 60_000L;
     private static final long INITIAL_MIRROR_POLL_DELAY_MS = 1_000L;
     private static final long TORN_MIRROR_RETRY_DELAY_MS = 250L;
-    private static final long MAX_MIRROR_POLL_DELAY_MS = 30_000L;
+    private static final long MAX_MIRROR_POLL_DELAY_MS = 60_000L;
     private static volatile long sMirrorPollBaseDelayMs = INITIAL_MIRROR_POLL_DELAY_MS;
     private static ScheduledFuture<?> sRetryFuture;
     private static long sRetryDelayMs = INITIAL_RETRY_DELAY_MS;
@@ -268,6 +268,12 @@ public final class HookConfig {
         return REMOTE_PREF_PUSH_OBSERVED.get();
     }
 
+    static long currentMirrorPollDelayForTests() {
+        synchronized (RETRY_LOCK) {
+            return sMirrorPollDelayMs;
+        }
+    }
+
     private static void onRemotePreferenceChanged(
             SharedPreferences preferences, String key) {
         if (preferences == null || SHUTDOWN.get()) return;
@@ -466,8 +472,10 @@ public final class HookConfig {
     private static long nextMirrorPollBackoffDelay() {
         synchronized (RETRY_LOCK) {
             long delay = sMirrorPollDelayMs;
-            long maxDelay = Math.max(MAX_MIRROR_POLL_DELAY_MS, sMirrorPollBaseDelayMs);
-            sMirrorPollDelayMs = delay >= maxDelay / 2L ? maxDelay : delay * 2L;
+            long maxDelay = Math.max(
+                    sMirrorPollBaseDelayMs,
+                    Math.min(MAX_MIRROR_POLL_DELAY_MS, sMirrorPollBaseDelayMs * 60L));
+            sMirrorPollDelayMs = delay >= maxDelay / 2L ? maxDelay : Math.max(delay * 2L, 1L);
             return delay;
         }
     }
@@ -481,7 +489,7 @@ public final class HookConfig {
     private static void pollRemoteMirror() {
         if (!shouldPollRemoteMirror()) return;
         long started = SystemClock.elapsedRealtime();
-        long nextDelayMs = sMirrorPollBaseDelayMs;
+        long nextDelayMs;
         try {
             XposedModule module = sModule;
             if (module == null || SHUTDOWN.get()) return;
@@ -489,32 +497,40 @@ public final class HookConfig {
                     RemoteConfigMirror.ReaderBackend.forModule(module);
             List<RemoteConfigMirror.Descriptor> candidates =
                     RemoteConfigMirror.listCandidates(backend);
-            resetMirrorPollBackoff();
             HookRuntimeConfigState current = STATE.get();
             long baselineRevision = current.available() ? current.revision() : -1L;
             boolean sawUnreadableNewerCandidate = false;
+            boolean appliedNewer = false;
             for (RemoteConfigMirror.Descriptor candidate : candidates) {
                 if (SHUTDOWN.get()) return;
                 if (candidate.revision <= baselineRevision) break;
                 RuntimeConfigDocument decoded = RemoteConfigMirror.readDocument(
                         backend, candidate, RUNTIME_CONFIG_CODEC);
                 if (decoded != null) {
+                    sTornMirrorFastRetryPending = false;
+                    resetMirrorPollBackoff();
                     applyLoadedDocument(
                             decoded,
                             "remote_file_mirror",
                             SystemClock.elapsedRealtime() - started);
                     sawUnreadableNewerCandidate = false;
+                    appliedNewer = true;
                     break;
                 }
                 sawUnreadableNewerCandidate = true;
             }
-            if (sawUnreadableNewerCandidate) {
+            if (appliedNewer) {
+                nextDelayMs = sMirrorPollBaseDelayMs;
+            } else if (sawUnreadableNewerCandidate) {
                 if (!sTornMirrorFastRetryPending) {
                     sTornMirrorFastRetryPending = true;
                     nextDelayMs = Math.min(TORN_MIRROR_RETRY_DELAY_MS, sMirrorPollBaseDelayMs);
+                } else {
+                    nextDelayMs = nextMirrorPollBackoffDelay();
                 }
             } else {
                 sTornMirrorFastRetryPending = false;
+                nextDelayMs = nextMirrorPollBackoffDelay();
             }
         } catch (UnsupportedOperationException unsupported) {
             MIRROR_UNSUPPORTED.set(true);

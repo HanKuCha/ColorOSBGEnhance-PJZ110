@@ -16,6 +16,7 @@ import io.github.libxposed.service.XposedServiceHelper;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -34,7 +35,12 @@ public final class ModuleApplication extends Application
         thread.setDaemon(true);
         return thread;
     });
-    private static final AtomicBoolean SYNC_QUEUED = new AtomicBoolean();
+    private static final AtomicBoolean SYNC_RUNNING = new AtomicBoolean();
+    private static final AtomicBoolean SYNC_AGAIN = new AtomicBoolean();
+    private static final Object SYNC_SCHEDULE_LOCK = new Object();
+    private static ScheduledFuture<?> sScheduledSync;
+    private static long sScheduledSyncDelayMs = Long.MAX_VALUE;
+    private static volatile boolean sMirrorRetryNeeded;
     private static final RuntimeConfigCodec RUNTIME_CONFIG_CODEC = new RuntimeConfigCodec();
     private static final CopyOnWriteArraySet<StateListener> STATE_LISTENERS =
             new CopyOnWriteArraySet<>();
@@ -221,25 +227,48 @@ public final class ModuleApplication extends Application
     }
 
     private void requestConfigSync() {
+        SYNC_AGAIN.set(true);
         scheduleConfigSync(0L);
     }
 
     private void scheduleConfigSync(long delayMs) {
-        if (!SYNC_QUEUED.compareAndSet(false, true)) return;
-        SYNC_EXECUTOR.schedule(() -> {
-            try {
-                syncConfigNow();
-            } finally {
-                SYNC_QUEUED.set(false);
-                if (shouldRetryConfigSync(
-                        sService != null,
-                        sSyncedRevision,
-                        ModuleSettings.getConfigRevision(this),
-                        sSyncError)) {
-                    scheduleConfigSync(5_000L);
-                }
+        long boundedDelay = Math.max(0L, delayMs);
+        synchronized (SYNC_SCHEDULE_LOCK) {
+            if (SYNC_RUNNING.get()) {
+                if (boundedDelay == 0L) SYNC_AGAIN.set(true);
+                return;
             }
-        }, delayMs, TimeUnit.MILLISECONDS);
+            if (sScheduledSync != null && !sScheduledSync.isDone()) {
+                if (sScheduledSyncDelayMs <= boundedDelay) return;
+                sScheduledSync.cancel(false);
+            }
+            sScheduledSyncDelayMs = boundedDelay;
+            sScheduledSync = SYNC_EXECUTOR.schedule(() -> {
+                synchronized (SYNC_SCHEDULE_LOCK) {
+                    sScheduledSync = null;
+                    sScheduledSyncDelayMs = Long.MAX_VALUE;
+                    if (!SYNC_RUNNING.compareAndSet(false, true)) return;
+                }
+                try {
+                    do {
+                        SYNC_AGAIN.set(false);
+                        syncConfigNow();
+                    } while (SYNC_AGAIN.getAndSet(false));
+                } finally {
+                    SYNC_RUNNING.set(false);
+                    if (SYNC_AGAIN.get()) {
+                        scheduleConfigSync(0L);
+                    } else if (shouldRetryConfigSync(
+                            sService != null,
+                            sSyncedRevision,
+                            ModuleSettings.getConfigRevision(this),
+                            sSyncError,
+                            sMirrorRetryNeeded)) {
+                        scheduleConfigSync(5_000L);
+                    }
+                }
+            }, boundedDelay, TimeUnit.MILLISECONDS);
+        }
     }
 
     private void syncConfigNow() {
@@ -313,16 +342,22 @@ public final class ModuleApplication extends Application
             String encoded) {
         String previous = sLastMirroredGeneration == serviceGeneration
                 ? sLastMirroredFile : "";
-        String mirrored = publishMirrorBestEffort(
+        MirrorPublishResult result = publishMirrorWithStatus(
                 RemoteConfigMirror.WriterBackend.forService(service),
                 document,
                 encoded,
                 previous);
-        if (!mirrored.isEmpty()) {
+        if (result.outcome == MirrorOutcome.PUBLISHED) {
             sLastMirroredGeneration = serviceGeneration;
-            sLastMirroredFile = mirrored;
-        } else if (sLastMirroredGeneration == serviceGeneration) {
-            sLastMirroredFile = "";
+            sLastMirroredFile = result.fileName;
+            sMirrorRetryNeeded = false;
+        } else if (result.outcome == MirrorOutcome.UNSUPPORTED) {
+            sMirrorRetryNeeded = false;
+        } else {
+            if (sLastMirroredGeneration == serviceGeneration) {
+                sLastMirroredFile = "";
+            }
+            sMirrorRetryNeeded = true;
         }
     }
 
@@ -331,14 +366,47 @@ public final class ModuleApplication extends Application
             RuntimeConfigDocument document,
             String encoded,
             String lastMirroredFile) {
+        MirrorPublishResult result = publishMirrorWithStatus(
+                backend, document, encoded, lastMirroredFile);
+        return result.outcome == MirrorOutcome.PUBLISHED ? result.fileName : "";
+    }
+
+    static MirrorPublishResult publishMirrorWithStatus(
+            RemoteConfigMirror.WriterBackend backend,
+            RuntimeConfigDocument document,
+            String encoded,
+            String lastMirroredFile) {
         try {
             String expectedName = RemoteConfigMirror.fileNameFor(
                     document.revision(), encoded);
-            if (expectedName.equals(lastMirroredFile)) return expectedName;
-            return RemoteConfigMirror.publish(backend, document, encoded);
+            if (expectedName.equals(lastMirroredFile)) {
+                return new MirrorPublishResult(MirrorOutcome.PUBLISHED, expectedName);
+            }
+            String published = RemoteConfigMirror.publish(backend, document, encoded);
+            return published.isEmpty()
+                    ? new MirrorPublishResult(MirrorOutcome.FAILED, "")
+                    : new MirrorPublishResult(MirrorOutcome.PUBLISHED, published);
+        } catch (UnsupportedOperationException unsupported) {
+            return new MirrorPublishResult(MirrorOutcome.UNSUPPORTED, "");
         } catch (Throwable t) {
             Log.w(ModuleSettings.TAG, "remote config file mirror failed", t);
-            return "";
+            return new MirrorPublishResult(MirrorOutcome.FAILED, "");
+        }
+    }
+
+    enum MirrorOutcome {
+        PUBLISHED,
+        UNSUPPORTED,
+        FAILED
+    }
+
+    static final class MirrorPublishResult {
+        final MirrorOutcome outcome;
+        final String fileName;
+
+        MirrorPublishResult(MirrorOutcome outcome, String fileName) {
+            this.outcome = outcome;
+            this.fileName = fileName;
         }
     }
 
@@ -365,8 +433,19 @@ public final class ModuleApplication extends Application
             int syncedRevision,
             int localRevision,
             String syncError) {
+        return shouldRetryConfigSync(
+                serviceConnected, syncedRevision, localRevision, syncError, false);
+    }
+
+    static boolean shouldRetryConfigSync(
+            boolean serviceConnected,
+            int syncedRevision,
+            int localRevision,
+            String syncError,
+            boolean mirrorRetryNeeded) {
         return serviceConnected
                 && (syncedRevision < localRevision
+                        || mirrorRetryNeeded
                         || syncError != null && !syncError.isEmpty());
     }
 
