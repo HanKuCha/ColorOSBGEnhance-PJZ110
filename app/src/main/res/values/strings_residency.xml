@@ -147,8 +147,23 @@
     <string name="residency_delete">删除规则</string>
     <string name="residency_delete_title">删除“%1$s”的规则？</string>
     <string name="residency_delete_message">删除后将移除该应用的单独设置，应用仍会遵循主页的全局保护模式。</string>
+    <string name="residency_unsaved_title">尚未保存修改</string>
+    <string name="residency_unsaved_message">是否保存当前对驻留策略的更改？</string>
+    <string name="residency_detail_unsaved_title">尚未应用修改</string>
+    <string name="residency_detail_unsaved_message">返回将放弃本页更改，是否先应用这些设置？</string>
+    <string name="residency_discard">放弃修改</string>
+    <string name="residency_keep_editing">继续编辑</string>
     <string name="residency_saved">设置已保存</string>
     <string name="residency_deleted">规则已删除</string>
+    <string name="residency_seconds_suffix">秒</string>
+    <string name="residency_seconds_helper">范围 1–86400 秒</string>
+    <string name="residency_section_summary_kill_count">已保护 %1$d/%2$d 项</string>
+    <string name="residency_section_summary_freeze_blocked">已阻止 %1$d 项冻结</string>
+    <string name="residency_section_summary_freeze_timing">自定义等待 %1$s/%2$s 秒</string>
+    <string name="residency_section_summary_wake_blocked">阻止 %1$d 类唤醒</string>
+    <string name="residency_section_summary_wake_throttled">限制唤醒频率</string>
+    <string name="residency_section_summary_resource_count">保留 %1$d 项后台资源</string>
+    <string name="residency_section_summary_refreeze_delay">唤醒后 %1$s 秒再次冻结</string>
 
     <string name="residency_risk_high">高风险</string>
     <string name="residency_risk_high_summary">“完全不冻结”“阻止唤醒”和保留后台资源可能增加耗电，或使消息不能及时到达。</string>
@@ -160,7 +175,7 @@
     <string name="residency_kill_summary">选择需要减少的系统后台关闭行为</string>
     <string name="residency_kill_power">减少功耗管理关闭</string>
     <string name="residency_kill_force_stop">减少后台强制停止</string>
-    <string name="residency_kill_periodic">减少定期集中清理</string>
+    <string name="residency_kill_periodic">减少定期及系统后台清理</string>
     <string name="residency_kill_fast_clear">减少相机、游戏等场景清理</string>
     <string name="residency_kill_tournament">减少游戏模式集中清理</string>
     <string name="residency_kill_memory">减少低内存集中清理</string>
@@ -168,14 +183,14 @@
     <string name="residency_kill_process">减少其他后台进程清理</string>
 
     <string name="residency_freeze_title">冻结方式</string>
-    <string name="residency_freeze_summary">允许冻结可降低待机耗电，并让应用保留在内存中</string>
-    <string name="residency_freeze_normal">允许常规冻结</string>
-    <string name="residency_freeze_fast">允许快速冻结</string>
-    <string name="residency_freeze_super">允许深度冻结</string>
-    <string name="residency_freeze_preload">允许系统提前冻结</string>
+    <string name="residency_freeze_summary">开启下方选项可阻止对应冻结行为（含系统与原生冻结）；允许系统冻结通常更省电</string>
+    <string name="residency_freeze_normal">阻止常规冻结</string>
+    <string name="residency_freeze_fast">阻止快速冻结</string>
+    <string name="residency_freeze_super">阻止深度冻结</string>
+    <string name="residency_freeze_preload">阻止系统提前冻结</string>
     <string name="residency_freeze_custom_timing">自定义冻结等待时间</string>
-    <string name="residency_freeze_prepare_delay">进入冻结准备前等待（秒）</string>
-    <string name="residency_freeze_execute_delay">从准备到冻结等待（秒）</string>
+    <string name="residency_freeze_prepare_delay">进入冻结准备前等待</string>
+    <string name="residency_freeze_execute_delay">从准备到冻结等待</string>
     <string name="residency_freeze_full_exemption">完全不冻结</string>
     <string name="residency_freeze_core_exemption">额外保持活动</string>
     <string name="residency_freeze_lcd_exemption">亮屏时不冻结</string>

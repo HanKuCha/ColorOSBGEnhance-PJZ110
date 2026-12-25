@@ -115,4 +115,30 @@ public final class ResidencyPolicyDraft {
     public WakePolicy customWakePolicy() { return customWakePolicy; }
     public ResourcePolicy customResourcePolicy() { return customResourcePolicy; }
     public RefreezePolicy customRefreezePolicy() { return customRefreezePolicy; }
+
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) return true;
+        if (!(other instanceof ResidencyPolicyDraft)) return false;
+        ResidencyPolicyDraft that = (ResidencyPolicyDraft) other;
+        return enabled == that.enabled
+                && mode == that.mode
+                && customKillPolicy.equals(that.customKillPolicy)
+                && customFreezePolicy.equals(that.customFreezePolicy)
+                && customWakePolicy.equals(that.customWakePolicy)
+                && customResourcePolicy.equals(that.customResourcePolicy)
+                && customRefreezePolicy.equals(that.customRefreezePolicy);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(
+                enabled,
+                mode,
+                customKillPolicy,
+                customFreezePolicy,
+                customWakePolicy,
+                customResourcePolicy,
+                customRefreezePolicy);
+    }
 }

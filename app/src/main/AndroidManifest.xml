@@ -42,11 +42,13 @@
 
         <activity
             android:name=".ui.residency.ResidencyPolicyActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".ui.residency.ResidencyPolicyDetailActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".ui.residency.ResidencyImportActivity"
@@ -54,11 +56,13 @@
 
         <activity
             android:name=".ui.residency.ResidencyAppPickerActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".ui.residency.ResidencyAppsActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".ui.SettingsActivity"

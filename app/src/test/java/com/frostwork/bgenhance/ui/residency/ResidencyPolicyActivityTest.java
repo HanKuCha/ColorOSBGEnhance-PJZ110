@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Application;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
@@ -24,6 +25,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowActivity;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowPackageManager;
 
@@ -99,7 +101,34 @@ public final class ResidencyPolicyActivityTest {
         assertFalse(enabled.isEnabled());
         assertEquals(enabled.isEnabled(), enabledRow.isEnabled());
         assertFalse(enabledRow.isClickable());
+        assertEquals(View.GONE,
+                activity.findViewById(R.id.residency_policy_apply_notice).getVisibility());
         assertModeLockedAndCannotChange(activity, ResidencyMode.BALANCED);
+        controller.pause().stop().destroy();
+    }
+
+    @Test
+    public void clickingCustomSectionRowOpensDetailEditorDirectlyAndTracksUnsavedState()
+            throws Exception {
+        install(ALLOWED_PACKAGE, 10_323);
+        ActivityController<ResidencyPolicyActivity> controller = controller(ALLOWED_PACKAGE);
+        ResidencyPolicyActivity activity = controller.get();
+        awaitReady(activity);
+
+        assertFalse(activity.hasUnsavedChanges());
+        CenteredDropdownTextView selector =
+                activity.findViewById(R.id.residency_mode_selector);
+        selector.getOnItemClickListener().onItemClick(
+                null, null, ResidencyMode.CUSTOM.ordinal(), ResidencyMode.CUSTOM.ordinal());
+        assertTrue(activity.hasUnsavedChanges());
+
+        activity.findViewById(R.id.residency_kill_section_row).performClick();
+        ShadowActivity shadowActivity = Shadow.extract(activity);
+        Intent launched = shadowActivity.getNextStartedActivity();
+        assertTrue(launched != null);
+        assertEquals(
+                new ComponentName(activity, ResidencyPolicyDetailActivity.class),
+                launched.getComponent());
         controller.pause().stop().destroy();
     }
 

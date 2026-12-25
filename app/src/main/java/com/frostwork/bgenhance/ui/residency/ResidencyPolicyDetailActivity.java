@@ -1,9 +1,13 @@
 package com.frostwork.bgenhance.ui.residency;
 
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.RadioGroup;
+import androidx.activity.OnBackPressedCallback;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import com.frostwork.bgenhance.HookTargetIds;
 import com.frostwork.bgenhance.R;
@@ -18,9 +22,13 @@ import com.frostwork.bgenhance.residency.model.WakeChannelPolicy;
 import com.frostwork.bgenhance.residency.model.WakeMode;
 import com.frostwork.bgenhance.residency.model.WakePolicy;
 import com.frostwork.bgenhance.residency.model.WakeSource;
-import com.frostwork.bgenhance.ui.UiUtils;
 import com.frostwork.bgenhance.ui.HookStatusViewModel;
+import com.frostwork.bgenhance.ui.UiUtils;
+import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButtonToggleGroup;
+import com.google.android.material.chip.Chip;
+import com.google.android.material.chip.ChipGroup;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.textfield.TextInputEditText;
@@ -28,15 +36,24 @@ import com.google.android.material.textfield.TextInputLayout;
 import java.util.EnumSet;
 import java.util.Set;
 
-/** Edits one custom policy section without exposing unrelated low-level controls. */
+/** Edits one custom policy section with inline quick presets and unified protection switches. */
 public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
+    private static final long DEFAULT_FREEZE_DELAY_MS = 60_000L;
+    private static final long DEFAULT_PACKET_COOLDOWN_MS = 300_000L;
+    private static final long DEFAULT_ALARM_COOLDOWN_MS = 900_000L;
+
     private String packageName;
     private int userId;
     private ResidencyPolicyEditorContract.Section section;
+    private ResidencyPolicyDraft initialDraft;
     private ResidencyPolicyDraft draft;
     private HookStatusViewModel hookStatusViewModel;
     private HookStatusViewModel.State hookStatus;
+    private ChipGroup presetChips;
+    private int[] presetChipIds = new int[0];
+    private AlertDialog activeDialog;
     private boolean binding;
+    private boolean updatingPresetChip;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,12 +68,20 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
         packageName = request.packageName();
         userId = request.userId();
         section = request.section();
+        initialDraft = request.draft();
         draft = request.draft();
 
         setContentView(R.layout.activity_residency_policy_detail);
         UiUtils.applyWindowStyle(this);
+        MaterialToolbar toolbar = findViewById(R.id.toolbar);
+        View scrollView = findViewById(R.id.residency_detail_scroll);
+        View bottomBar = findViewById(R.id.residency_detail_bottom_bar);
+        UiUtils.applyEdgeToEdge(this, toolbar, scrollView, bottomBar);
+        presetChips = findViewById(R.id.residency_detail_preset_chips);
+
         bindInteractions();
-        showSection();
+        showSection(toolbar);
+        setupPresetChips();
         bindDraft();
         hookStatusViewModel = HookStatusViewModel.create(this);
         hookStatusViewModel.setListener(state -> {
@@ -75,22 +100,36 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        dismissActiveDialog();
         if (hookStatusViewModel != null) hookStatusViewModel.close();
         super.onDestroy();
     }
 
     private void bindInteractions() {
-        com.google.android.material.appbar.MaterialToolbar toolbar = findViewById(R.id.toolbar);
-        toolbar.setNavigationOnClickListener(view -> finish());
+        MaterialToolbar toolbar = findViewById(R.id.toolbar);
+        toolbar.setNavigationOnClickListener(view -> attemptLeave());
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                attemptLeave();
+            }
+        });
         findViewById(R.id.residency_detail_done).setOnClickListener(view -> finishWithResult());
 
         ((MaterialSwitch) findViewById(R.id.residency_freeze_custom_timing))
                 .setOnCheckedChangeListener((button, checked) -> {
-                    if (!binding) updateFreezeControlState();
+                    if (!binding) {
+                        if (checked) fillDefaultFreezeDelaysIfBlank();
+                        updateFreezeControlState();
+                        syncPresetChipSelection();
+                    }
                 });
         ((MaterialSwitch) findViewById(R.id.residency_freeze_full_exemption))
                 .setOnCheckedChangeListener((button, checked) -> {
-                    if (!binding) updateFreezeControlState();
+                    if (!binding) {
+                        updateFreezeControlState();
+                        syncPresetChipSelection();
+                    }
                 });
 
         int[] availabilitySwitches = {
@@ -132,22 +171,37 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
         for (int id : availabilitySwitches) {
             ((MaterialSwitch) findViewById(id)).setOnCheckedChangeListener(
                     (button, checked) -> {
-                        if (!binding) applyHookAvailability();
+                        if (!binding) {
+                            applyHookAvailability();
+                            syncPresetChipSelection();
+                        }
                     });
         }
 
         ((MaterialButtonToggleGroup) findViewById(R.id.residency_packet_group))
                 .addOnButtonCheckedListener((group, checkedId, checked) -> {
                     if (checked && !binding) {
+                        if (checkedId == R.id.residency_packet_throttle) {
+                            setDelayIfBlank(
+                                    R.id.residency_packet_cooldown_value,
+                                    DEFAULT_PACKET_COOLDOWN_MS);
+                        }
                         updateWakeCooldownVisibility();
                         applyHookAvailability();
+                        syncPresetChipSelection();
                     }
                 });
         ((MaterialButtonToggleGroup) findViewById(R.id.residency_alarm_group))
                 .addOnButtonCheckedListener((group, checkedId, checked) -> {
                     if (checked && !binding) {
+                        if (checkedId == R.id.residency_alarm_throttle) {
+                            setDelayIfBlank(
+                                    R.id.residency_alarm_cooldown_value,
+                                    DEFAULT_ALARM_COOLDOWN_MS);
+                        }
                         updateWakeCooldownVisibility();
                         applyHookAvailability();
+                        syncPresetChipSelection();
                     }
                 });
         ((RadioGroup) findViewById(R.id.residency_refreeze_group))
@@ -158,11 +212,55 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                     findViewById(R.id.residency_refreeze_fields).setVisibility(
                             checkedId == R.id.residency_refreeze_after_wake
                                     ? View.VISIBLE : View.GONE);
-                    if (!binding) applyHookAvailability();
+                    if (!binding) {
+                        applyHookAvailability();
+                        syncPresetChipSelection();
+                    }
                 });
+
+        attachDelayWatcher(R.id.residency_freeze_prepare_layout,
+                R.id.residency_freeze_prepare_value);
+        attachDelayWatcher(R.id.residency_freeze_execute_layout,
+                R.id.residency_freeze_execute_value);
+        attachDelayWatcher(R.id.residency_packet_cooldown_layout,
+                R.id.residency_packet_cooldown_value);
+        attachDelayWatcher(R.id.residency_alarm_cooldown_layout,
+                R.id.residency_alarm_cooldown_value);
+        attachDelayWatcher(R.id.residency_refreeze_default_layout,
+                R.id.residency_refreeze_default_value);
+        attachDelayWatcher(R.id.residency_refreeze_packet_layout,
+                R.id.residency_refreeze_packet_value);
+        attachDelayWatcher(R.id.residency_refreeze_alarm_layout,
+                R.id.residency_refreeze_alarm_value);
+        attachDelayWatcher(R.id.residency_refreeze_binder_layout,
+                R.id.residency_refreeze_binder_value);
+        attachDelayWatcher(R.id.residency_refreeze_service_layout,
+                R.id.residency_refreeze_service_value);
+        attachDelayWatcher(R.id.residency_refreeze_broadcast_layout,
+                R.id.residency_refreeze_broadcast_value);
+        attachDelayWatcher(R.id.residency_refreeze_job_layout,
+                R.id.residency_refreeze_job_value);
     }
 
-    private void showSection() {
+    private void attachDelayWatcher(int layoutId, int valueId) {
+        TextInputLayout layout = findViewById(layoutId);
+        TextInputEditText input = findViewById(valueId);
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(
+                    CharSequence s, int start, int count, int after) {}
+
+            @Override public void onTextChanged(
+                    CharSequence s, int start, int before, int count) {
+                if (binding) return;
+                if (layout.getError() != null) layout.setError(null);
+                syncPresetChipSelection();
+            }
+
+            @Override public void afterTextChanged(Editable s) {}
+        });
+    }
+
+    private void showSection(MaterialToolbar toolbar) {
         int visibleId;
         int title;
         switch (section) {
@@ -190,7 +288,186 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                 throw new AssertionError(section);
         }
         findViewById(visibleId).setVisibility(View.VISIBLE);
-        ((android.widget.TextView) findViewById(R.id.residency_detail_title)).setText(title);
+        toolbar.setTitle(title);
+    }
+
+    private void setupPresetChips() {
+        String[] labels = presetLabels();
+        presetChips.removeAllViews();
+        presetChipIds = new int[labels.length];
+        for (int index = 0; index < labels.length; index++) {
+            Chip chip = new Chip(this);
+            int id = View.generateViewId();
+            presetChipIds[index] = id;
+            chip.setId(id);
+            chip.setText(labels[index]);
+            chip.setCheckable(true);
+            chip.setCheckedIconVisible(false);
+            chip.setEnsureMinTouchTargetSize(true);
+            final int presetIndex = index;
+            final boolean isCustomChip = index == labels.length - 1;
+            chip.setOnClickListener(view -> {
+                if (updatingPresetChip) return;
+                if (!isCustomChip) {
+                    applyPresetIndex(presetIndex);
+                }
+            });
+            presetChips.addView(chip);
+        }
+    }
+
+    private String[] presetLabels() {
+        switch (section) {
+            case KILL:
+                return getResources().getStringArray(R.array.residency_kill_section_presets);
+            case FREEZE:
+                return getResources().getStringArray(R.array.residency_freeze_section_presets);
+            case WAKE:
+                return getResources().getStringArray(R.array.residency_wake_section_presets);
+            case RESOURCE:
+                return getResources().getStringArray(R.array.residency_resource_section_presets);
+            case REFREEZE:
+                return getResources().getStringArray(R.array.residency_refreeze_section_presets);
+            default:
+                throw new AssertionError(section);
+        }
+    }
+
+    private void applyPresetIndex(int index) {
+        binding = true;
+        switch (section) {
+            case KILL:
+                bindKill(ResidencySectionPresets.killPolicy(
+                        ResidencySectionPresets.KillPreset.values()[index]));
+                break;
+            case FREEZE:
+                bindFreeze(ResidencySectionPresets.freezePolicy(
+                        ResidencySectionPresets.FreezePreset.values()[index]));
+                break;
+            case WAKE:
+                bindWake(ResidencySectionPresets.wakePolicy(
+                        ResidencySectionPresets.WakePreset.values()[index]));
+                break;
+            case RESOURCE:
+                bindResources(ResidencySectionPresets.resourcePolicy(
+                        ResidencySectionPresets.ResourcePreset.values()[index]));
+                break;
+            case REFREEZE:
+                bindRefreeze(ResidencySectionPresets.refreezePolicy(
+                        ResidencySectionPresets.RefreezePreset.values()[index]));
+                break;
+            default:
+                throw new AssertionError(section);
+        }
+        binding = false;
+        updateFreezeControlState();
+        updateWakeCooldownVisibility();
+        applyHookAvailability();
+        syncPresetChipSelection();
+    }
+
+    private void syncPresetChipSelection() {
+        if (presetChipIds.length == 0) return;
+        int matchedIndex = matchCurrentSectionPreset();
+        if (matchedIndex < 0 || matchedIndex >= presetChipIds.length) {
+            matchedIndex = presetChipIds.length - 1;
+        }
+        updatingPresetChip = true;
+        presetChips.check(presetChipIds[matchedIndex]);
+        updatingPresetChip = false;
+    }
+
+    private int matchCurrentSectionPreset() {
+        try {
+            switch (section) {
+                case KILL:
+                    return ResidencySectionPresets.matchKillPolicy(collectKill()).ordinal();
+                case FREEZE:
+                    return ResidencySectionPresets.matchFreezePolicy(
+                            collectFreezeSilently()).ordinal();
+                case WAKE:
+                    return ResidencySectionPresets.matchWakePolicy(
+                            collectWakeSilently()).ordinal();
+                case RESOURCE:
+                    return ResidencySectionPresets.matchResourcePolicy(
+                            collectResources()).ordinal();
+                case REFREEZE:
+                    return ResidencySectionPresets.matchRefreezePolicy(
+                            collectRefreezeSilently()).ordinal();
+                default:
+                    return presetChipIds.length - 1;
+            }
+        } catch (InvalidFormException ignored) {
+            return presetChipIds.length - 1;
+        }
+    }
+
+    void attemptLeave() {
+        if (hasUnsavedChanges()) {
+            showTrackedDialog(new MaterialAlertDialogBuilder(this)
+                    .setTitle(R.string.residency_detail_unsaved_title)
+                    .setMessage(R.string.residency_detail_unsaved_message)
+                    .setPositiveButton(R.string.residency_detail_done,
+                            (dialog, which) -> finishWithResult())
+                    .setNegativeButton(R.string.residency_discard, (dialog, which) -> finish())
+                    .setNeutralButton(R.string.residency_keep_editing, null)
+                    .create());
+            return;
+        }
+        finish();
+    }
+
+    boolean hasUnsavedChanges() {
+        if (initialDraft == null || section == null) return false;
+        try {
+            switch (section) {
+                case KILL:
+                    return !collectKill().equals(initialDraft.customKillPolicy());
+                case FREEZE: {
+                    FreezePolicy current = collectFreezeSilently();
+                    // Retired coreExemption is cleared only on explicit Done; ignore it for dirty check.
+                    FreezePolicy initial = initialDraft.customFreezePolicy();
+                    FreezePolicy normalizedInitial = new FreezePolicy(
+                            initial.allowNormalFreeze(),
+                            initial.allowFastFreeze(),
+                            initial.allowSuperFreeze(),
+                            initial.allowPreloadFreeze(),
+                            initial.customTiming(),
+                            initial.rToMDelayMs(),
+                            initial.mToFDelayMs(),
+                            initial.fullExemption(),
+                            false,
+                            initial.lcdOnExemption());
+                    return !current.equals(normalizedInitial);
+                }
+                case WAKE:
+                    return !collectWakeSilently().equals(initialDraft.customWakePolicy());
+                case RESOURCE:
+                    return !collectResources().equals(initialDraft.customResourcePolicy());
+                case REFREEZE:
+                    return !collectRefreezeSilently().equals(initialDraft.customRefreezePolicy());
+                default:
+                    return false;
+            }
+        } catch (InvalidFormException exception) {
+            return true;
+        }
+    }
+
+    private void showTrackedDialog(AlertDialog dialog) {
+        dismissActiveDialog();
+        dialog.setOnDismissListener(d -> {
+            if (activeDialog == dialog) activeDialog = null;
+        });
+        activeDialog = dialog;
+        dialog.show();
+    }
+
+    private void dismissActiveDialog() {
+        if (activeDialog != null) {
+            if (activeDialog.isShowing()) activeDialog.dismiss();
+            activeDialog = null;
+        }
     }
 
     private void bindDraft() {
@@ -203,6 +480,7 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
         binding = false;
         updateFreezeControlState();
         updateWakeCooldownVisibility();
+        syncPresetChipSelection();
     }
 
     private void bindKill(KillPolicy policy) {
@@ -216,11 +494,12 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
         setChecked(R.id.residency_kill_process, policy.protectOsensePerProcess());
     }
 
+    /** Unified polarity: ON = block freeze / protect app (inverted from allow* model fields). */
     private void bindFreeze(FreezePolicy policy) {
-        setChecked(R.id.residency_freeze_normal, policy.allowNormalFreeze());
-        setChecked(R.id.residency_freeze_fast, policy.allowFastFreeze());
-        setChecked(R.id.residency_freeze_super, policy.allowSuperFreeze());
-        setChecked(R.id.residency_freeze_preload, policy.allowPreloadFreeze());
+        setChecked(R.id.residency_freeze_normal, !policy.allowNormalFreeze());
+        setChecked(R.id.residency_freeze_fast, !policy.allowFastFreeze());
+        setChecked(R.id.residency_freeze_super, !policy.allowSuperFreeze());
+        setChecked(R.id.residency_freeze_preload, !policy.allowPreloadFreeze());
         setChecked(R.id.residency_freeze_custom_timing, policy.customTiming());
         setDelay(R.id.residency_freeze_prepare_value, policy.rToMDelayMs());
         setDelay(R.id.residency_freeze_execute_value, policy.mToFDelayMs());
@@ -289,16 +568,16 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                     updated = draft.withKillPolicy(collectKill());
                     break;
                 case FREEZE:
-                    updated = draft.withFreezePolicy(collectFreeze());
+                    updated = draft.withFreezePolicy(collectFreeze(true));
                     break;
                 case WAKE:
-                    updated = draft.withWakePolicy(collectWake());
+                    updated = draft.withWakePolicy(collectWake(true));
                     break;
                 case RESOURCE:
                     updated = draft.withResourcePolicy(collectResources());
                     break;
                 case REFREEZE:
-                    updated = draft.withRefreezePolicy(collectRefreeze());
+                    updated = draft.withRefreezePolicy(collectRefreeze(true));
                     break;
                 default:
                     throw new AssertionError(section);
@@ -329,46 +608,58 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                 isChecked(R.id.residency_kill_process));
     }
 
-    private FreezePolicy collectFreeze() throws InvalidFormException {
+    private FreezePolicy collectFreezeSilently() throws InvalidFormException {
+        return collectFreeze(false);
+    }
+
+    private FreezePolicy collectFreeze(boolean showErrors) throws InvalidFormException {
         if (isChecked(R.id.residency_freeze_full_exemption)) {
             return ResidencySectionPresets.freezePolicy(
                     ResidencySectionPresets.FreezePreset.NEVER_FREEZE);
         }
         boolean customTiming = isChecked(R.id.residency_freeze_custom_timing);
+        DelayValidator validator = new DelayValidator(showErrors);
+        long prepareMs = validator.read(
+                R.id.residency_freeze_prepare_layout,
+                R.id.residency_freeze_prepare_value,
+                customTiming);
+        long executeMs = validator.read(
+                R.id.residency_freeze_execute_layout,
+                R.id.residency_freeze_execute_value,
+                customTiming);
+        validator.throwIfInvalid();
         return new FreezePolicy(
-                isChecked(R.id.residency_freeze_normal),
-                isChecked(R.id.residency_freeze_fast),
-                isChecked(R.id.residency_freeze_super),
-                isChecked(R.id.residency_freeze_preload),
+                !isChecked(R.id.residency_freeze_normal),
+                !isChecked(R.id.residency_freeze_fast),
+                !isChecked(R.id.residency_freeze_super),
+                !isChecked(R.id.residency_freeze_preload),
                 customTiming,
-                readDelay(
-                        R.id.residency_freeze_prepare_layout,
-                        R.id.residency_freeze_prepare_value,
-                        customTiming),
-                readDelay(
-                        R.id.residency_freeze_execute_layout,
-                        R.id.residency_freeze_execute_value,
-                        customTiming),
+                prepareMs,
+                executeMs,
                 false,
                 false,
                 isChecked(R.id.residency_freeze_lcd_exemption));
     }
 
-    private WakePolicy collectWake() throws InvalidFormException {
+    private WakePolicy collectWakeSilently() throws InvalidFormException {
+        return collectWake(false);
+    }
+
+    private WakePolicy collectWake(boolean showErrors) throws InvalidFormException {
         WakeMode packetMode = readWakeMode(R.id.residency_packet_group, true);
         WakeMode alarmMode = readWakeMode(R.id.residency_alarm_group, false);
-        WakeChannelPolicy packet = new WakeChannelPolicy(
-                packetMode,
-                readDelay(
-                        R.id.residency_packet_cooldown_layout,
-                        R.id.residency_packet_cooldown_value,
-                        packetMode == WakeMode.THROTTLE));
-        WakeChannelPolicy alarm = new WakeChannelPolicy(
-                alarmMode,
-                readDelay(
-                        R.id.residency_alarm_cooldown_layout,
-                        R.id.residency_alarm_cooldown_value,
-                        alarmMode == WakeMode.THROTTLE));
+        DelayValidator validator = new DelayValidator(showErrors);
+        long packetCooldown = validator.read(
+                R.id.residency_packet_cooldown_layout,
+                R.id.residency_packet_cooldown_value,
+                packetMode == WakeMode.THROTTLE);
+        long alarmCooldown = validator.read(
+                R.id.residency_alarm_cooldown_layout,
+                R.id.residency_alarm_cooldown_value,
+                alarmMode == WakeMode.THROTTLE);
+        validator.throwIfInvalid();
+        WakeChannelPolicy packet = new WakeChannelPolicy(packetMode, packetCooldown);
+        WakeChannelPolicy alarm = new WakeChannelPolicy(alarmMode, alarmCooldown);
         EnumSet<WakeSource> blocked = preserveUnmanagedWakeSources(
                 draft.customWakePolicy().blockedSources());
         addIfChecked(blocked, R.id.residency_wake_async, WakeSource.ASYNC_BINDER);
@@ -398,29 +689,39 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
         return new ResourcePolicy(isChecked(R.id.residency_resource_network), resources);
     }
 
-    private RefreezePolicy collectRefreeze() throws InvalidFormException {
+    private RefreezePolicy collectRefreezeSilently() throws InvalidFormException {
+        return collectRefreeze(false);
+    }
+
+    private RefreezePolicy collectRefreeze(boolean showErrors) throws InvalidFormException {
         RefreezeMode mode = readRefreezeMode();
         boolean required = mode == RefreezeMode.AFTER_WAKE;
+        DelayValidator validator = new DelayValidator(showErrors);
+        long defaultMs = validator.read(R.id.residency_refreeze_default_layout,
+                R.id.residency_refreeze_default_value, required);
+        long packetMs = validator.read(R.id.residency_refreeze_packet_layout,
+                R.id.residency_refreeze_packet_value, required);
+        long alarmMs = validator.read(R.id.residency_refreeze_alarm_layout,
+                R.id.residency_refreeze_alarm_value, required);
+        long binderMs = validator.read(R.id.residency_refreeze_binder_layout,
+                R.id.residency_refreeze_binder_value, required);
+        long serviceMs = validator.read(R.id.residency_refreeze_service_layout,
+                R.id.residency_refreeze_service_value, required);
+        long broadcastMs = validator.read(R.id.residency_refreeze_broadcast_layout,
+                R.id.residency_refreeze_broadcast_value, required);
+        long jobMs = validator.read(R.id.residency_refreeze_job_layout,
+                R.id.residency_refreeze_job_value, required);
+        validator.throwIfInvalid();
         return new RefreezePolicy(
-                mode,
-                readDelay(R.id.residency_refreeze_default_layout,
-                        R.id.residency_refreeze_default_value, required),
-                readDelay(R.id.residency_refreeze_packet_layout,
-                        R.id.residency_refreeze_packet_value, required),
-                readDelay(R.id.residency_refreeze_alarm_layout,
-                        R.id.residency_refreeze_alarm_value, required),
-                readDelay(R.id.residency_refreeze_binder_layout,
-                        R.id.residency_refreeze_binder_value, required),
-                readDelay(R.id.residency_refreeze_service_layout,
-                        R.id.residency_refreeze_service_value, required),
-                readDelay(R.id.residency_refreeze_broadcast_layout,
-                        R.id.residency_refreeze_broadcast_value, required),
-                readDelay(R.id.residency_refreeze_job_layout,
-                        R.id.residency_refreeze_job_value, required));
+                mode, defaultMs, packetMs, alarmMs, binderMs, serviceMs, broadcastMs, jobMs);
     }
 
     private void updateFreezeControlState() {
         boolean exempt = isChecked(R.id.residency_freeze_full_exemption);
+        View subControls = findViewById(R.id.residency_freeze_sub_controls);
+        if (subControls != null) {
+            subControls.setVisibility(exempt ? View.GONE : View.VISIBLE);
+        }
         int[] controlled = {
             R.id.residency_freeze_normal,
             R.id.residency_freeze_fast,
@@ -497,32 +798,38 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
     private boolean applyFreezeAvailability() {
         boolean exempt = isChecked(R.id.residency_freeze_full_exemption);
         boolean timing = !exempt && isChecked(R.id.residency_freeze_custom_timing);
+        boolean hansFreezeUnavailable = isHookUnavailable(HookTargetIds.HANS_FREEZE_DISPATCH);
+        boolean normalOrFullUnavailable = isNormalFreezeUnavailable(hookStatus);
         boolean rToMUnavailable = isHookUnavailable(HookTargetIds.HANS_R_TO_M_TIMING);
         boolean mToFUnavailable = isHookUnavailable(HookTargetIds.HANS_M_TO_F_TIMING);
         boolean partial = false;
-        partial |= setHookSwitchEnabled(
+
+        setSwitchEnabledForAvailability(
                 R.id.residency_freeze_normal,
-                HookTargetIds.HANS_FREEZE_DISPATCH,
                 !exempt,
-                false);
-        partial |= setHookSwitchEnabled(
+                normalOrFullUnavailable,
+                true);
+        partial |= normalOrFullUnavailable;
+        partial |= setProtectionSwitchEnabled(
                 R.id.residency_freeze_fast,
                 HookTargetIds.HANS_FAST_FREEZE_DISPATCH,
-                !exempt,
-                false);
-        partial |= setHookSwitchEnabled(
+                !exempt);
+        setSwitchEnabledForAvailability(
                 R.id.residency_freeze_super,
-                HookTargetIds.HANS_FREEZE_DISPATCH,
                 !exempt,
-                false);
-        partial |= setHookSwitchEnabled(
+                hansFreezeUnavailable,
+                true);
+        partial |= hansFreezeUnavailable;
+        setSwitchEnabledForAvailability(
                 R.id.residency_freeze_preload,
-                HookTargetIds.HANS_FREEZE_DISPATCH,
                 !exempt,
-                false);
-        partial |= setProtectionSwitchEnabled(
+                hansFreezeUnavailable,
+                true);
+        partial |= hansFreezeUnavailable;
+        setSwitchEnabledForAvailability(
                 R.id.residency_freeze_full_exemption,
-                HookTargetIds.HANS_FREEZE_DISPATCH,
+                true,
+                normalOrFullUnavailable,
                 true);
         boolean timingUnavailable = rToMUnavailable || mToFUnavailable;
         setSwitchEnabledForAvailability(
@@ -542,6 +849,13 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                 HookTargetIds.HANS_LCD_ON_EXEMPTION,
                 !exempt);
         return partial;
+    }
+
+    /** Normal/full freeze blocking works if either ColorOS HANS or AOSP native freezer is available. */
+    static boolean isNormalFreezeUnavailable(HookStatusViewModel.State status) {
+        return status != null
+                && status.isExplicitlyUnavailable(HookTargetIds.HANS_FREEZE_DISPATCH)
+                && status.isExplicitlyUnavailable(HookTargetIds.ANDROID_FREEZE);
     }
 
     private boolean applyWakeAvailability() {
@@ -690,6 +1004,11 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
         }
     }
 
+    private void fillDefaultFreezeDelaysIfBlank() {
+        setDelayIfBlank(R.id.residency_freeze_prepare_value, DEFAULT_FREEZE_DELAY_MS);
+        setDelayIfBlank(R.id.residency_freeze_execute_value, DEFAULT_FREEZE_DELAY_MS);
+    }
+
     private void fillDefaultRefreezeDelaysIfBlank() {
         RefreezePolicy defaults = ResidencySectionPresets.refreezePolicy(
                 ResidencySectionPresets.RefreezePreset.AFTER_WAKE);
@@ -702,22 +1021,44 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
         setDelayIfBlank(R.id.residency_refreeze_job_value, defaults.jobDelayMs());
     }
 
-    private long readDelay(int layoutId, int valueId, boolean required)
-            throws InvalidFormException {
-        TextInputLayout layout = findViewById(layoutId);
-        TextInputEditText input = findViewById(valueId);
-        layout.setError(null);
-        try {
-            return ResidencyPolicyFormValidator.parseSecondsWhenActive(
-                    input.getText() == null ? "" : input.getText().toString(), required);
-        } catch (ResidencyPolicyFormValidator.InputException exception) {
-            int error = exception.failure() == ResidencyPolicyFormValidator.InputFailure.REQUIRED
-                    ? R.string.residency_input_required
-                    : exception.failure() == ResidencyPolicyFormValidator.InputFailure.NOT_A_NUMBER
-                            ? R.string.residency_input_number
-                            : R.string.residency_input_range;
-            layout.setError(getString(error));
-            input.requestFocus();
+    private final class DelayValidator {
+        private final boolean showErrors;
+        private boolean invalid;
+        private TextInputEditText firstInvalidField;
+
+        DelayValidator(boolean showErrors) {
+            this.showErrors = showErrors;
+        }
+
+        long read(int layoutId, int valueId, boolean required) {
+            TextInputLayout layout = findViewById(layoutId);
+            TextInputEditText input = findViewById(valueId);
+            if (showErrors) layout.setError(null);
+            try {
+                return ResidencyPolicyFormValidator.parseSecondsWhenActive(
+                        input.getText() == null ? "" : input.getText().toString(), required);
+            } catch (ResidencyPolicyFormValidator.InputException exception) {
+                invalid = true;
+                if (showErrors) {
+                    int error = exception.failure()
+                            == ResidencyPolicyFormValidator.InputFailure.REQUIRED
+                            ? R.string.residency_input_required
+                            : exception.failure()
+                                    == ResidencyPolicyFormValidator.InputFailure.NOT_A_NUMBER
+                                    ? R.string.residency_input_number
+                                    : R.string.residency_input_range;
+                    layout.setError(getString(error));
+                    if (firstInvalidField == null) firstInvalidField = input;
+                }
+                return 0L;
+            }
+        }
+
+        void throwIfInvalid() throws InvalidFormException {
+            if (!invalid) return;
+            if (showErrors && firstInvalidField != null) {
+                firstInvalidField.requestFocus();
+            }
             throw new InvalidFormException();
         }
     }
@@ -799,8 +1140,8 @@ public final class ResidencyPolicyDetailActivity extends AppCompatActivity {
                 .toPlainString();
     }
 
-    private <E extends Enum<E>> void addIfChecked(Set<E> destination, int id, E value) {
-        if (isChecked(id)) destination.add(value);
+    private <T extends Enum<T>> void addIfChecked(Set<T> set, int id, T value) {
+        if (isChecked(id)) set.add(value);
     }
 
     private static final class InvalidFormException extends Exception {}

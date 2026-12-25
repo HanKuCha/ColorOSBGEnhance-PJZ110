@@ -13,8 +13,12 @@ import com.frostwork.bgenhance.R;
 import com.frostwork.bgenhance.residency.model.FreezePolicy;
 import com.frostwork.bgenhance.residency.model.ResidencyMode;
 import com.frostwork.bgenhance.residency.model.ResidencyPresets;
+import com.google.android.material.button.MaterialButtonToggleGroup;
+import com.google.android.material.chip.Chip;
+import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -126,6 +130,104 @@ public final class ResidencyPolicyDetailActivityTest {
                 ResidencyPolicyEditorContract.Section.FREEZE);
         assertFalse(result.customFreezePolicy().coreExemption());
         controller.destroy();
+    }
+
+    @Test
+    public void freezeSwitchesUseUnifiedProtectPolarityAndCollapseSubControlsOnFullExemption() {
+        ActivityController<ResidencyPolicyDetailActivity> controller =
+                controller(ResidencyPolicyEditorContract.Section.FREEZE);
+        ResidencyPolicyDetailActivity activity = controller.get();
+        MaterialSwitch normal = activity.findViewById(R.id.residency_freeze_normal);
+        MaterialSwitch fast = activity.findViewById(R.id.residency_freeze_fast);
+        MaterialSwitch full = activity.findViewById(R.id.residency_freeze_full_exemption);
+
+        // Follow-system defaults allow freezing -> block switches start OFF.
+        assertFalse(normal.isChecked());
+        assertFalse(fast.isChecked());
+        assertFalse(activity.hasUnsavedChanges());
+
+        // Turn ON "阻止常规冻结" -> serializes as allowNormalFreeze = false.
+        normal.setChecked(true);
+        assertTrue(activity.hasUnsavedChanges());
+        activity.findViewById(R.id.residency_detail_done).performClick();
+
+        ShadowActivity shadow = Shadow.extract(activity);
+        assertEquals(Activity.RESULT_OK, shadow.getResultCode());
+        ResidencyPolicyDraft result = ResidencyPolicyEditorContract.readResult(
+                shadow.getResultIntent(),
+                PACKAGE_NAME,
+                ResidencyPolicyEditorContract.Section.FREEZE);
+        assertFalse(result.customFreezePolicy().allowNormalFreeze());
+        assertTrue(result.customFreezePolicy().allowFastFreeze());
+        controller.destroy();
+
+        // Full exemption collapses sub-controls cleanly.
+        ActivityController<ResidencyPolicyDetailActivity> second =
+                controller(ResidencyPolicyEditorContract.Section.FREEZE);
+        ResidencyPolicyDetailActivity secondActivity = second.get();
+        ((MaterialSwitch) secondActivity.findViewById(R.id.residency_freeze_full_exemption))
+                .setChecked(true);
+        assertEquals(View.GONE,
+                secondActivity.findViewById(R.id.residency_freeze_sub_controls).getVisibility());
+        second.destroy();
+    }
+
+    @Test
+    public void presetChipsApplySectionPresetAndSwitchToCustomWhenEditedManually() {
+        ActivityController<ResidencyPolicyDetailActivity> controller =
+                controller(ResidencyPolicyEditorContract.Section.KILL);
+        ResidencyPolicyDetailActivity activity = controller.get();
+        ChipGroup chips = activity.findViewById(R.id.residency_detail_preset_chips);
+        assertEquals(3, chips.getChildCount());
+
+        // Tap "全面保护" preset chip (index 1).
+        Chip fullProtectionChip = (Chip) chips.getChildAt(1);
+        fullProtectionChip.performClick();
+        assertTrue(((MaterialSwitch) activity.findViewById(R.id.residency_kill_power)).isChecked());
+        assertTrue(((MaterialSwitch) activity.findViewById(R.id.residency_kill_process)).isChecked());
+        assertEquals(fullProtectionChip.getId(), chips.getCheckedChipId());
+
+        // Manually uncheck one switch -> chip syncs to "自定义" (index 2).
+        ((MaterialSwitch) activity.findViewById(R.id.residency_kill_process)).setChecked(false);
+        Chip customChip = (Chip) chips.getChildAt(2);
+        assertEquals(customChip.getId(), chips.getCheckedChipId());
+        controller.destroy();
+    }
+
+    @Test
+    public void customFreezeTimingAndWakeThrottleAutoFillDefaultsAndBatchValidateAllFields() {
+        ActivityController<ResidencyPolicyDetailActivity> freezeController =
+                controller(ResidencyPolicyEditorContract.Section.FREEZE);
+        ResidencyPolicyDetailActivity freezeActivity = freezeController.get();
+        ((MaterialSwitch) freezeActivity.findViewById(R.id.residency_freeze_custom_timing))
+                .setChecked(true);
+        assertText(freezeActivity, R.id.residency_freeze_prepare_value, "60");
+        assertText(freezeActivity, R.id.residency_freeze_execute_value, "60");
+
+        // Clear both fields and submit -> BOTH TextInputLayouts receive errors in one pass.
+        ((TextInputEditText) freezeActivity.findViewById(R.id.residency_freeze_prepare_value))
+                .setText("");
+        ((TextInputEditText) freezeActivity.findViewById(R.id.residency_freeze_execute_value))
+                .setText("0");
+        freezeActivity.findViewById(R.id.residency_detail_done).performClick();
+        TextInputLayout prepareLayout =
+                freezeActivity.findViewById(R.id.residency_freeze_prepare_layout);
+        TextInputLayout executeLayout =
+                freezeActivity.findViewById(R.id.residency_freeze_execute_layout);
+        assertTrue(prepareLayout.getError() != null && prepareLayout.getError().length() > 0);
+        assertTrue(executeLayout.getError() != null && executeLayout.getError().length() > 0);
+        freezeController.destroy();
+
+        ActivityController<ResidencyPolicyDetailActivity> wakeController =
+                controller(ResidencyPolicyEditorContract.Section.WAKE);
+        ResidencyPolicyDetailActivity wakeActivity = wakeController.get();
+        ((MaterialButtonToggleGroup) wakeActivity.findViewById(R.id.residency_packet_group))
+                .check(R.id.residency_packet_throttle);
+        ((MaterialButtonToggleGroup) wakeActivity.findViewById(R.id.residency_alarm_group))
+                .check(R.id.residency_alarm_throttle);
+        assertText(wakeActivity, R.id.residency_packet_cooldown_value, "300");
+        assertText(wakeActivity, R.id.residency_alarm_cooldown_value, "900");
+        wakeController.destroy();
     }
 
     private static ActivityController<ResidencyPolicyDetailActivity> controller(
