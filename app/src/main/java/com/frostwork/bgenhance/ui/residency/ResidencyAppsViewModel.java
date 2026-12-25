@@ -31,22 +31,26 @@ public final class ResidencyAppsViewModel implements AutoCloseable {
         private final List<ResidencyAppItem> items;
         private final int filteredCount;
         private final boolean hasMore;
+        private final boolean refreshing;
 
         private State(
                 Status status,
                 List<ResidencyAppItem> items,
                 int filteredCount,
-                boolean hasMore) {
+                boolean hasMore,
+                boolean refreshing) {
             this.status = status;
             this.items = Collections.unmodifiableList(new ArrayList<>(items));
             this.filteredCount = filteredCount;
             this.hasMore = hasMore;
+            this.refreshing = refreshing;
         }
 
         public Status status() { return status; }
         public List<ResidencyAppItem> items() { return items; }
         public int filteredCount() { return filteredCount; }
         public boolean hasMore() { return hasMore; }
+        public boolean refreshing() { return refreshing; }
     }
 
     private final ResidencyAppCatalog.Source source;
@@ -54,6 +58,7 @@ public final class ResidencyAppsViewModel implements AutoCloseable {
     private final Handler mainHandler;
     private final ExecutorService executor;
     private List<ResidencyAppItem> loadedItems = Collections.emptyList();
+    private boolean loadedIncludesSystemApps;
     private ResidencyAppFilter.ModeFilter modeFilter = ResidencyAppFilter.ModeFilter.ALL;
     private ResidencyAppFilter.StatusFilter statusFilter = ResidencyAppFilter.StatusFilter.ALL;
     private String query = "";
@@ -77,72 +82,100 @@ public final class ResidencyAppsViewModel implements AutoCloseable {
     }
 
     public void load() {
+        loadInternal(!hasLoaded);
+    }
+
+    private void loadInternal(boolean showSpinner) {
         if (closed) return;
-        int requestGeneration = ++generation;
+        final int requestGeneration = ++generation;
+        final boolean includeSystem = source == ResidencyAppCatalog.Source.MANAGED
+                || showSystemApps;
         loading = true;
-        publish(new State(Status.LOADING, Collections.emptyList(), 0, false));
+        if (showSpinner || !hasLoaded) {
+            publish(new State(Status.LOADING, Collections.emptyList(), 0, false, false));
+        } else {
+            rebuild(true);
+        }
         executor.execute(() -> {
             try {
-                List<ResidencyAppItem> result = catalog.load(source);
+                List<ResidencyAppItem> result = catalog.load(source, includeSystem);
                 mainHandler.post(() -> {
                     if (closed || requestGeneration != generation) return;
                     loading = false;
                     hasLoaded = true;
                     loadedItems = result;
-                    visibleLimit = PAGE_SIZE;
-                    rebuild();
+                    loadedIncludesSystemApps = includeSystem;
+                    visibleLimit = Math.max(PAGE_SIZE, visibleLimit);
+                    rebuild(false);
                 });
             } catch (RuntimeException exception) {
                 mainHandler.post(() -> {
                     if (closed || requestGeneration != generation) return;
                     loading = false;
-                    publish(new State(Status.ERROR, Collections.emptyList(), 0, false));
+                    if (!hasLoaded) {
+                        publish(new State(Status.ERROR, Collections.emptyList(), 0, false, false));
+                    } else {
+                        rebuild(false);
+                    }
                 });
             }
         });
     }
 
     public void setQuery(String query) {
-        this.query = query == null ? "" : query;
+        String next = query == null ? "" : query;
+        if (this.query.equals(next)) return;
+        this.query = next;
         visibleLimit = PAGE_SIZE;
-        rebuild();
+        rebuild(loading);
     }
 
     public void setModeFilter(ResidencyAppFilter.ModeFilter modeFilter) {
-        this.modeFilter = Objects.requireNonNull(modeFilter, "modeFilter");
+        Objects.requireNonNull(modeFilter, "modeFilter");
+        if (this.modeFilter == modeFilter) return;
+        this.modeFilter = modeFilter;
         visibleLimit = PAGE_SIZE;
-        rebuild();
+        rebuild(loading);
     }
 
     public void setStatusFilter(ResidencyAppFilter.StatusFilter statusFilter) {
-        this.statusFilter = Objects.requireNonNull(statusFilter, "statusFilter");
+        Objects.requireNonNull(statusFilter, "statusFilter");
+        if (this.statusFilter == statusFilter) return;
+        this.statusFilter = statusFilter;
         visibleLimit = PAGE_SIZE;
-        rebuild();
+        rebuild(loading);
     }
 
     public void setShowSystemApps(boolean showSystemApps) {
+        if (this.showSystemApps == showSystemApps) return;
         this.showSystemApps = showSystemApps;
         visibleLimit = PAGE_SIZE;
-        rebuild();
+        if (source == ResidencyAppCatalog.Source.PICKER
+                && showSystemApps
+                && hasLoaded
+                && !loadedIncludesSystemApps) {
+            loadInternal(false);
+            return;
+        }
+        rebuild(loading);
     }
 
     public void loadNextPage() {
-        if (closed || loading || !hasLoaded) return;
+        if (closed || !hasLoaded) return;
         visibleLimit += PAGE_SIZE;
-        rebuild();
+        rebuild(loading);
     }
 
-    private void rebuild() {
-        if (closed) return;
-        if (loading || !hasLoaded) return;
+    private void rebuild(boolean refreshing) {
+        if (closed || !hasLoaded) return;
         if (loadedItems.isEmpty()) {
-            publish(new State(Status.EMPTY, Collections.emptyList(), 0, false));
+            publish(new State(Status.EMPTY, Collections.emptyList(), 0, false, refreshing));
             return;
         }
         List<ResidencyAppItem> filtered = ResidencyAppFilter.apply(
                 loadedItems, source, query, modeFilter, statusFilter, showSystemApps);
         if (filtered.isEmpty()) {
-            publish(new State(Status.EMPTY, Collections.emptyList(), 0, false));
+            publish(new State(Status.EMPTY, Collections.emptyList(), 0, false, refreshing));
             return;
         }
         int count = Math.min(visibleLimit, filtered.size());
@@ -150,7 +183,8 @@ public final class ResidencyAppsViewModel implements AutoCloseable {
                 Status.CONTENT,
                 filtered.subList(0, count),
                 filtered.size(),
-                count < filtered.size()));
+                count < filtered.size(),
+                refreshing));
     }
 
     private void publish(State state) {

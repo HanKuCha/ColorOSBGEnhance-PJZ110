@@ -15,15 +15,15 @@
         android:gravity="center_vertical"
         android:minHeight="@dimen/setting_row_min_height"
         android:orientation="horizontal"
-        android:paddingStart="18dp"
-        android:paddingTop="14dp"
-        android:paddingEnd="14dp"
-        android:paddingBottom="14dp">
+        android:paddingStart="16dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="12dp">
 
         <ImageView
             android:id="@+id/residency_app_icon"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:importantForAccessibility="no"
             android:src="@drawable/ic_residency_app" />
 
@@ -44,7 +44,7 @@
                 android:id="@+id/residency_app_package"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
+                android:layout_marginTop="2dp"
                 android:ellipsize="middle"
                 android:maxLines="1"
                 android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.Summary" />
@@ -53,16 +53,17 @@
                 android:id="@+id/residency_app_status"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="7dp"
+                android:layout_marginTop="6dp"
                 android:background="@drawable/bg_residency_badge_neutral"
                 android:textColor="@color/chip_text"
-                android:textSize="12sp"
+                android:textSize="11.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
         <ImageView
-            android:layout_width="24dp"
-            android:layout_height="24dp"
+            android:id="@+id/residency_app_chevron"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
             android:layout_marginStart="8dp"
             android:contentDescription="@null"
             android:src="@drawable/ic_chevron_right" />
@@ -72,7 +73,7 @@
         android:id="@+id/residency_app_divider"
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:layout_marginStart="80dp"
-        android:layout_marginEnd="18dp"
+        android:layout_marginStart="74dp"
+        android:layout_marginEnd="16dp"
         android:background="@color/divider" />
 </LinearLayout>

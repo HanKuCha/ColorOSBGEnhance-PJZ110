@@ -7,10 +7,12 @@ import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 import com.frostwork.bgenhance.R;
 import com.frostwork.bgenhance.residency.model.AppResidencyPolicy;
+import com.frostwork.bgenhance.residency.model.ResidencyMode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -23,18 +25,32 @@ public final class ResidencyAppsAdapter
         void onAppSelected(ResidencyAppItem item);
     }
 
+    public interface LongClickListener {
+        void onAppLongClicked(ResidencyAppItem item);
+    }
+
     private final ResidencyAppIconLoader iconLoader;
     private final Listener listener;
+    @Nullable private final LongClickListener longClickListener;
     private final boolean roundedGroup;
     private List<ResidencyAppItem> items = new ArrayList<>();
 
     public ResidencyAppsAdapter(Context context, Listener listener) {
-        this(context, listener, false);
+        this(context, listener, false, null);
     }
 
     ResidencyAppsAdapter(Context context, Listener listener, boolean roundedGroup) {
+        this(context, listener, roundedGroup, null);
+    }
+
+    ResidencyAppsAdapter(
+            Context context,
+            Listener listener,
+            boolean roundedGroup,
+            @Nullable LongClickListener longClickListener) {
         this.iconLoader = new ResidencyAppIconLoader(context);
         this.listener = Objects.requireNonNull(listener, "listener");
+        this.longClickListener = longClickListener;
         this.roundedGroup = roundedGroup;
         setHasStableIds(true);
     }
@@ -87,6 +103,7 @@ public final class ResidencyAppsAdapter
         private final TextView name;
         private final TextView packageName;
         private final TextView status;
+        private final ImageView chevron;
         private final View divider;
 
         AppViewHolder(View itemView) {
@@ -95,6 +112,7 @@ public final class ResidencyAppsAdapter
             name = itemView.findViewById(R.id.residency_app_name);
             packageName = itemView.findViewById(R.id.residency_app_package);
             status = itemView.findViewById(R.id.residency_app_status);
+            chevron = itemView.findViewById(R.id.residency_app_chevron);
             divider = itemView.findViewById(R.id.residency_app_divider);
         }
 
@@ -117,12 +135,62 @@ public final class ResidencyAppsAdapter
             iconLoader.bind(icon, item.packageName(), item.userId());
             String statusText = statusText(context, item);
             status.setText(statusText);
-            itemView.setAlpha(1f);
+            applyStatusStyle(context, item);
+            boolean restricted = item.safety().isRestricted();
+            itemView.setAlpha(restricted ? 0.58f : 1f);
+            if (chevron != null) {
+                chevron.setVisibility(restricted ? View.INVISIBLE : View.VISIBLE);
+            }
             divider.setVisibility(last ? View.GONE : View.VISIBLE);
+            String descTarget = item.userId() != 0
+                    ? item.packageName() + "，" + context.getString(
+                            R.string.residency_user_id_label, item.userId())
+                    : item.packageName();
             itemView.setContentDescription(context.getString(
                     R.string.residency_app_content_description,
-                    item.label(), item.packageName(), statusText));
+                    item.label(), descTarget, statusText));
             itemView.setOnClickListener(view -> listener.onAppSelected(item));
+            if (longClickListener != null && item.policy() != null && !restricted) {
+                itemView.setLongClickable(true);
+                itemView.setOnLongClickListener(view -> {
+                    longClickListener.onAppLongClicked(item);
+                    return true;
+                });
+            } else {
+                itemView.setLongClickable(false);
+                itemView.setOnLongClickListener(null);
+            }
+        }
+
+        private void applyStatusStyle(Context context, ResidencyAppItem item) {
+            if (item.safety().isRestricted()) {
+                status.setBackgroundResource(R.drawable.bg_diagnostics_status_error);
+                status.setTextColor(context.getColor(R.color.status_error_text));
+                return;
+            }
+            AppResidencyPolicy policy = item.policy();
+            if (policy == null || !policy.enabled()) {
+                status.setBackgroundResource(R.drawable.bg_residency_badge_neutral);
+                status.setTextColor(context.getColor(R.color.chip_text));
+                return;
+            }
+            ResidencyMode mode = policy.mode();
+            if (mode == ResidencyMode.BALANCED) {
+                status.setBackgroundResource(R.drawable.bg_mode_balanced);
+                status.setTextColor(context.getColor(R.color.mode_balanced_text));
+            } else if (mode == ResidencyMode.LOW_POWER) {
+                status.setBackgroundResource(R.drawable.bg_mode_low_power);
+                status.setTextColor(context.getColor(R.color.mode_low_power_text));
+            } else if (mode == ResidencyMode.ACTIVE) {
+                status.setBackgroundResource(R.drawable.bg_mode_active);
+                status.setTextColor(context.getColor(R.color.mode_active_text));
+            } else if (mode == ResidencyMode.CUSTOM) {
+                status.setBackgroundResource(R.drawable.bg_mode_custom);
+                status.setTextColor(context.getColor(R.color.mode_custom_text));
+            } else {
+                status.setBackgroundResource(R.drawable.bg_residency_badge_neutral);
+                status.setTextColor(context.getColor(R.color.chip_text));
+            }
         }
     }
 

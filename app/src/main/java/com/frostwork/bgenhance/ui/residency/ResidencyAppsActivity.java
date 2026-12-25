@@ -6,19 +6,30 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.TextView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.ConcatAdapter;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import com.frostwork.bgenhance.R;
+import com.frostwork.bgenhance.ModuleSettings;
+import com.frostwork.bgenhance.residency.config.ModuleConfigRepository;
+import com.frostwork.bgenhance.residency.model.AppResidencyPolicy;
 import com.frostwork.bgenhance.ui.UiUtils;
 import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.textfield.MaterialAutoCompleteTextView;
 import com.google.android.material.textfield.TextInputEditText;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** Lists applications with an existing residency rule. */
 public final class ResidencyAppsActivity extends AppCompatActivity {
@@ -26,11 +37,19 @@ public final class ResidencyAppsActivity extends AppCompatActivity {
     private static final String STATE_STATUS_FILTER = "status_filter";
     private static final String STATE_QUERY = "query";
 
+    private final ExecutorService actionExecutor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "ResidencyQuickAction");
+        thread.setDaemon(true);
+        return thread;
+    });
+
     private ResidencyAppsViewModel viewModel;
     private ResidencyAppsAdapter adapter;
     private ResidencyManagedHeaderAdapter headerAdapter;
     private ResidencyManagedStateAdapter stateAdapter;
     private RecyclerView list;
+    private View refreshProgress;
+    private TextView globalBanner;
     private TextInputEditText search;
     private MaterialAutoCompleteTextView modeFilterView;
     private MaterialAutoCompleteTextView statusFilterView;
@@ -43,6 +62,7 @@ public final class ResidencyAppsActivity extends AppCompatActivity {
     private View errorState;
     private int listBottomPadding;
     private int listSurfaceGeneration;
+    private boolean listModeInitialized;
     private boolean listContentMode;
     private int modeFilterIndex;
     private int statusFilterIndex;
@@ -74,11 +94,13 @@ public final class ResidencyAppsActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        updateGlobalBanner();
         viewModel.load();
     }
 
     @Override
     protected void onDestroy() {
+        actionExecutor.shutdown();
         if (viewModel != null) viewModel.close();
         if (adapter != null) adapter.close();
         super.onDestroy();
@@ -101,16 +123,22 @@ public final class ResidencyAppsActivity extends AppCompatActivity {
 
     private void bindViews() {
         list = findViewById(R.id.residency_app_list);
+        refreshProgress = findViewById(R.id.residency_refresh_progress);
         listBottomPadding = list.getPaddingBottom();
         unifiedScroll = findViewById(R.id.residency_list_surface) == null;
-        adapter = new ResidencyAppsAdapter(this, this::openPolicy, unifiedScroll);
+        adapter = new ResidencyAppsAdapter(
+                this, this::openPolicy, unifiedScroll, this::showQuickActions);
         list.setLayoutManager(new LinearLayoutManager(this));
+        addFab = findViewById(R.id.residency_add_fab);
         if (unifiedScroll) {
+            MaterialToolbar toolbar = findViewById(R.id.toolbar);
+            UiUtils.applyEdgeToEdge(this, toolbar, list, null);
+            applyFabInsets(addFab);
             bindUnifiedList();
-            addFab = findViewById(R.id.residency_add_fab);
             return;
         }
 
+        globalBanner = findViewById(R.id.residency_global_banner);
         search = findViewById(R.id.residency_search);
         modeFilterView = findViewById(R.id.residency_mode_filter);
         statusFilterView = findViewById(R.id.residency_status_filter);
@@ -128,13 +156,31 @@ public final class ResidencyAppsActivity extends AppCompatActivity {
                 R.id.residency_status_filter_label,
                 R.id.residency_status_filter);
         filters = findViewById(R.id.residency_filters);
-        addFab = findViewById(R.id.residency_add_fab);
         listSurface = findViewById(R.id.residency_list_surface);
         resultCount = findViewById(R.id.residency_result_count);
         loadingState = findViewById(R.id.residency_loading_state);
         emptyState = findViewById(R.id.residency_empty_state);
         errorState = findViewById(R.id.residency_error_state);
         list.setAdapter(adapter);
+    }
+
+    private static void applyFabInsets(View fab) {
+        if (fab == null) return;
+        ViewGroup.LayoutParams params = fab.getLayoutParams();
+        if (!(params instanceof ViewGroup.MarginLayoutParams)) return;
+        ViewGroup.MarginLayoutParams marginParams = (ViewGroup.MarginLayoutParams) params;
+        final int baseBottom = marginParams.bottomMargin;
+        final int baseRight = marginParams.rightMargin;
+        ViewCompat.setOnApplyWindowInsetsListener(fab, (view, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+                            | WindowInsetsCompat.Type.displayCutout());
+            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) view.getLayoutParams();
+            lp.bottomMargin = baseBottom + bars.bottom;
+            lp.rightMargin = baseRight + bars.right;
+            view.setLayoutParams(lp);
+            return windowInsets;
+        });
     }
 
     private void bindUnifiedList() {
@@ -190,6 +236,13 @@ public final class ResidencyAppsActivity extends AppCompatActivity {
         if (!unifiedScroll) bindSplitLayoutFilters();
 
         list.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(RecyclerView recyclerView, int newState) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                    UiUtils.hideKeyboard(recyclerView);
+                }
+            }
+
             @Override
             public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
                 if (dy > 0 && currentState != null && currentState.hasMore()
@@ -250,33 +303,77 @@ public final class ResidencyAppsActivity extends AppCompatActivity {
         });
     }
 
+    private void updateGlobalBanner() {
+        String bannerText = null;
+        boolean warning = false;
+        try {
+            boolean masterEnabled = ModuleSettings.getLocalBoolean(
+                    this, ModuleSettings.KEY_MASTER_ENABLE);
+            boolean residencyEnabled = ModuleConfigRepository
+                    .readResidencyPolicy(getApplicationContext()).enabled();
+            boolean dryRun = ModuleSettings.getLocalBoolean(
+                    this, ModuleSettings.KEY_DRY_RUN);
+            if (!masterEnabled || !residencyEnabled) {
+                bannerText = getString(R.string.residency_global_banner_master_off);
+                warning = true;
+            } else if (dryRun) {
+                bannerText = getString(R.string.residency_global_banner_dry_run);
+                warning = false;
+            }
+        } catch (RuntimeException ignored) {
+            bannerText = null;
+        }
+        if (unifiedScroll) {
+            if (headerAdapter != null) {
+                headerAdapter.setGlobalBanner(bannerText, warning);
+            }
+        } else if (globalBanner != null) {
+            if (bannerText == null) {
+                globalBanner.setVisibility(View.GONE);
+            } else {
+                globalBanner.setVisibility(View.VISIBLE);
+                globalBanner.setText(bannerText);
+                globalBanner.setBackgroundResource(warning
+                        ? R.drawable.bg_notice_warning : R.drawable.bg_notice_info);
+                globalBanner.setTextColor(getColor(warning
+                        ? R.color.banner_warning_text : R.color.status_info_text));
+            }
+        }
+    }
+
     private void render(ResidencyAppsViewModel.State state) {
         currentState = state;
         boolean loading = state.status() == ResidencyAppsViewModel.Status.LOADING;
         boolean content = state.status() == ResidencyAppsViewModel.Status.CONTENT;
         boolean empty = state.status() == ResidencyAppsViewModel.Status.EMPTY;
         boolean error = state.status() == ResidencyAppsViewModel.Status.ERROR;
+        boolean activeFilters = hasActiveFilters();
+        if (refreshProgress != null) {
+            refreshProgress.setVisibility(state.refreshing() ? View.VISIBLE : View.GONE);
+        }
         if (unifiedScroll) {
-            boolean activeFilters = hasActiveFilters();
             headerAdapter.setPresentation(
                     content || empty && activeFilters,
                     content ? getString(R.string.residency_count, state.filteredCount()) : null);
             stateAdapter.setState(state.status(), activeFilters);
             adapter.submitList(content
                     ? state.items() : java.util.Collections.emptyList());
-            addFab.setVisibility(content ? View.VISIBLE : View.GONE);
+            addFab.setVisibility(content || (empty && activeFilters) ? View.VISIBLE : View.GONE);
             return;
         }
-        setListSurfaceMode(content);
+        if (!listModeInitialized || listContentMode != content) {
+            listModeInitialized = true;
+            setListSurfaceMode(content);
+        }
         listSurface.setCardBackgroundColor(getColor(
                 content ? R.color.card_bg : R.color.page_bg));
         loadingState.setVisibility(loading ? View.VISIBLE : View.GONE);
         list.setVisibility(content ? View.VISIBLE : View.GONE);
         emptyState.setVisibility(empty ? View.VISIBLE : View.GONE);
         errorState.setVisibility(error ? View.VISIBLE : View.GONE);
-        boolean showFilters = content || empty && hasActiveFilters();
+        boolean showFilters = content || empty && activeFilters;
         filters.setVisibility(showFilters ? View.VISIBLE : View.GONE);
-        addFab.setVisibility(content ? View.VISIBLE : View.GONE);
+        addFab.setVisibility(content || (empty && activeFilters) ? View.VISIBLE : View.GONE);
         resultCount.setVisibility(content ? View.VISIBLE : View.GONE);
         if (content) {
             adapter.submitList(state.items());
@@ -285,6 +382,112 @@ public final class ResidencyAppsActivity extends AppCompatActivity {
             adapter.submitList(java.util.Collections.emptyList());
         }
         if (empty) renderEmptyState();
+    }
+
+    private void showQuickActions(ResidencyAppItem item) {
+        AppResidencyPolicy policy = item.policy();
+        if (policy == null) return;
+        String toggleLabel = getString(policy.enabled()
+                ? R.string.residency_quick_disable : R.string.residency_quick_enable);
+        String deleteLabel = getString(R.string.residency_delete);
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(item.label())
+                .setItems(new CharSequence[] { toggleLabel, deleteLabel }, (dialog, which) -> {
+                    if (which == 0) {
+                        toggleRuleEnabled(item, policy);
+                    } else if (which == 1) {
+                        deleteRuleWithUndo(item, policy);
+                    }
+                })
+                .show();
+    }
+
+    private void toggleRuleEnabled(ResidencyAppItem item, AppResidencyPolicy policy) {
+        boolean nextEnabled = !policy.enabled();
+        AppResidencyPolicy updated = new AppResidencyPolicy(
+                policy.packageName(),
+                policy.userId(),
+                nextEnabled,
+                policy.mode(),
+                policy.killPolicy(),
+                policy.freezePolicy(),
+                policy.wakePolicy(),
+                policy.resourcePolicy(),
+                policy.refreezePolicy());
+        actionExecutor.execute(() -> {
+            try {
+                ResidencyRuleStore.save(getApplicationContext(), updated);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    viewModel.load();
+                    Snackbar.make(
+                            findViewById(android.R.id.content),
+                            getString(nextEnabled
+                                    ? R.string.residency_quick_enabled
+                                    : R.string.residency_quick_disabled, item.label()),
+                            Snackbar.LENGTH_SHORT).show();
+                });
+            } catch (ResidencyRuleStore.StoreException | RuntimeException exception) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Snackbar.make(
+                            findViewById(android.R.id.content),
+                            R.string.residency_error_save,
+                            Snackbar.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private void deleteRuleWithUndo(ResidencyAppItem item, AppResidencyPolicy deletedPolicy) {
+        actionExecutor.execute(() -> {
+            try {
+                ResidencyRuleStore.delete(getApplicationContext(), deletedPolicy.instanceKey());
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    viewModel.load();
+                    Snackbar.make(
+                            findViewById(android.R.id.content),
+                            getString(R.string.residency_quick_deleted, item.label()),
+                            Snackbar.LENGTH_LONG)
+                            .setAction(R.string.residency_undo,
+                                    view -> restoreDeletedRule(item.label(), deletedPolicy))
+                            .show();
+                });
+            } catch (ResidencyRuleStore.StoreException | RuntimeException exception) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Snackbar.make(
+                            findViewById(android.R.id.content),
+                            R.string.residency_error_save,
+                            Snackbar.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private void restoreDeletedRule(String label, AppResidencyPolicy policy) {
+        actionExecutor.execute(() -> {
+            try {
+                ResidencyRuleStore.save(getApplicationContext(), policy);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    viewModel.load();
+                    Snackbar.make(
+                            findViewById(android.R.id.content),
+                            getString(R.string.residency_restored, label),
+                            Snackbar.LENGTH_SHORT).show();
+                });
+            } catch (ResidencyRuleStore.StoreException | RuntimeException exception) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Snackbar.make(
+                            findViewById(android.R.id.content),
+                            R.string.residency_error_save,
+                            Snackbar.LENGTH_LONG).show();
+                });
+            }
+        });
     }
 
     /** Keeps short lists grouped, then bounds the surface when its content actually overflows. */
@@ -419,15 +622,17 @@ public final class ResidencyAppsActivity extends AppCompatActivity {
     private void renderEmptyState() {
         TextView title = findViewById(R.id.residency_empty_title);
         TextView summary = findViewById(R.id.residency_empty_summary);
-        TextView action = findViewById(R.id.residency_empty_action);
+        MaterialButton action = findViewById(R.id.residency_empty_action);
         if (hasActiveFilters()) {
             title.setText(R.string.residency_filter_empty_title);
             summary.setText(R.string.residency_filter_empty_summary);
             action.setText(R.string.residency_clear_filters);
+            action.setIcon(null);
         } else {
             title.setText(R.string.residency_empty_title);
             summary.setText(R.string.residency_empty_summary);
             action.setText(R.string.residency_add_app);
+            action.setIconResource(R.drawable.ic_residency_add);
         }
     }
 

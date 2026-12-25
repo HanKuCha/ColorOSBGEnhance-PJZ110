@@ -50,10 +50,25 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/page_heading_summary_top"
-                    android:layout_marginBottom="@dimen/page_heading_bottom"
+                    android:layout_marginBottom="12dp"
                     android:gravity="start"
                     android:text="@string/residency_apps_subtitle"
                     android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.Summary" />
+
+                <TextView
+                    android:id="@+id/residency_global_banner"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:accessibilityLiveRegion="polite"
+                    android:background="@drawable/bg_notice_warning"
+                    android:paddingStart="12dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="8dp"
+                    android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.Summary"
+                    android:textColor="@color/banner_warning_text"
+                    android:visibility="gone" />
 
                 <LinearLayout
                     android:id="@+id/residency_filters"
@@ -66,6 +81,7 @@
                         style="@style/Widget.ColorOSBgEnhance.SearchField"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        app:endIconMode="clear_text"
                         app:startIconDrawable="@drawable/ic_residency_search">
 
                         <com.google.android.material.textfield.TextInputEditText
@@ -289,7 +305,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
         android:layout_margin="16dp"
-        android:backgroundTint="@color/brand"
+        android:backgroundTint="?attr/colorPrimary"
         android:contentDescription="@string/residency_add_app"
         android:visibility="gone"
         app:srcCompat="@drawable/ic_residency_add"

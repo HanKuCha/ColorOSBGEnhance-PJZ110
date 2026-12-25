@@ -6,6 +6,7 @@ import android.graphics.drawable.Drawable;
 import android.util.AttributeSet;
 import android.view.View;
 import android.view.ViewParent;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.PopupWindow;
 import androidx.appcompat.widget.ListPopupWindow;
 import com.google.android.material.textfield.MaterialAutoCompleteTextView;
@@ -33,7 +34,15 @@ public final class CenteredDropdownTextView extends MaterialAutoCompleteTextView
     @Override
     protected void onDraw(Canvas canvas) {
         int checkpoint = canvas.save();
-        canvas.translate(horizontalCenterCorrection(), verticalCenterCorrection());
+        float dx = horizontalCenterCorrection();
+        int availableWidth = Math.max(0, getWidth() - getTotalPaddingLeft() - getTotalPaddingRight());
+        CharSequence text = getText();
+        if (text != null && text.length() > 0 && availableWidth > 0) {
+            float textWidth = getPaint().measureText(text, 0, text.length());
+            float maxShift = Math.max(0f, (availableWidth - textWidth) / 2f);
+            dx = Math.max(-maxShift, Math.min(maxShift, dx));
+        }
+        canvas.translate(dx, verticalCenterCorrection());
         super.onDraw(canvas);
         canvas.restoreToCount(checkpoint);
     }
@@ -43,6 +52,11 @@ public final class CenteredDropdownTextView extends MaterialAutoCompleteTextView
         if (!isDropdownInteractionEnabled()) {
             dismissDropDown();
             return;
+        }
+        InputMethodManager imm = (InputMethodManager)
+                getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null && getWindowToken() != null) {
+            imm.hideSoftInputFromWindow(getWindowToken(), 0);
         }
         ResidencyDropdowns.updatePopupHeight(this);
         synchronizeAccessiblePopup();

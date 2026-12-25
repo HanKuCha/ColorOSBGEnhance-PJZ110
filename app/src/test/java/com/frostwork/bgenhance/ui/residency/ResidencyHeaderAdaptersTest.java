@@ -110,6 +110,60 @@ public final class ResidencyHeaderAdaptersTest {
         }
     }
 
+    @Test
+    public void managedGlobalBannerPayloadPreservesSearchComposition() {
+        ResidencyManagedHeaderAdapter adapter = new ResidencyManagedHeaderAdapter(
+                "中文搜索", 0, 0, new ManagedListener());
+        adapter.setPresentation(true, null);
+        ResidencyManagedHeaderAdapter.HeaderViewHolder holder =
+                adapter.onCreateViewHolder(parent(), 0);
+        adapter.onBindViewHolder(holder, 0);
+
+        TextInputEditText search = holder.itemView.findViewById(R.id.residency_search);
+        TextView banner = holder.itemView.findViewById(R.id.residency_global_banner);
+        assertEquals(View.GONE, banner.getVisibility());
+        CompositionState composition = markComposition(search);
+        ChangeObserver observer = new ChangeObserver();
+        adapter.registerAdapterDataObserver(observer);
+        try {
+            adapter.setGlobalBanner("全局后台保护已关闭", true);
+
+            assertPayloadChange(observer);
+            adapter.onBindViewHolder(
+                    holder, 0, Collections.singletonList(observer.payload));
+
+            assertEquals("全局后台保护已关闭", banner.getText().toString());
+            assertEquals(View.VISIBLE, banner.getVisibility());
+            assertCompositionPreserved(search, composition);
+        } finally {
+            adapter.unregisterAdapterDataObserver(observer);
+        }
+    }
+
+    @Test
+    public void pickerHideManagedSwitchNotifiesAndResetsWithFilters() {
+        boolean[] hideManagedState = new boolean[1];
+        ResidencyAppPickerHeaderAdapter adapter = new ResidencyAppPickerHeaderAdapter(
+                "", false, false, new ResidencyAppPickerHeaderAdapter.Listener() {
+                    @Override public void onQueryChanged(String query) {}
+                    @Override public void onShowSystemAppsChanged(boolean showSystemApps) {}
+                    @Override public void onHideManagedAppsChanged(boolean hideManagedApps) {
+                        hideManagedState[0] = hideManagedApps;
+                    }
+                });
+        ResidencyAppPickerHeaderAdapter.HeaderViewHolder holder =
+                adapter.onCreateViewHolder(parent(), 0);
+        adapter.onBindViewHolder(holder, 0);
+
+        holder.itemView.findViewById(R.id.residency_hide_managed_row).performClick();
+        assertEquals(true, hideManagedState[0]);
+        assertEquals(true, adapter.hideManagedApps());
+
+        adapter.resetFilters();
+        assertEquals(false, hideManagedState[0]);
+        assertEquals(false, adapter.hideManagedApps());
+    }
+
     private static FrameLayout parent() {
         Context context = new ContextThemeWrapper(
                 RuntimeEnvironment.getApplication(), R.style.AppTheme);

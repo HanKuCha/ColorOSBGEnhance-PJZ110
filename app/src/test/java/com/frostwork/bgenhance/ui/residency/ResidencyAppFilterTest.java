@@ -106,6 +106,38 @@ public final class ResidencyAppFilterTest {
         assertEquals(restricted.packageName(), filtered.get(1).packageName());
     }
 
+    @Test
+    public void searchMatchesCloneUserIdAndUnmanagedFilterHidesManagedApps() {
+        AppResidencyPolicy managedPolicy = ResidencyPresets.create(
+                "com.example.chat", ResidencyMode.BALANCED);
+        ResidencyAppItem primary = item("Chat", "com.example.chat", false, true, managedPolicy);
+        ResidencyAppItem clone = new ResidencyAppItem(
+                "Chat",
+                "com.example.chat",
+                999,
+                99910001,
+                true,
+                false,
+                true,
+                ResidencyAppSafety.Result.allowed(),
+                null);
+        List<ResidencyAppItem> source = Arrays.asList(primary, clone);
+
+        List<ResidencyAppItem> byUserId = filterPicker(source, "999");
+        assertEquals(1, byUserId.size());
+        assertEquals(999, byUserId.get(0).userId());
+
+        List<ResidencyAppItem> unmanagedOnly = ResidencyAppFilter.apply(
+                source,
+                ResidencyAppCatalog.Source.PICKER,
+                "",
+                ResidencyAppFilter.ModeFilter.ALL,
+                ResidencyAppFilter.StatusFilter.UNMANAGED,
+                false);
+        assertEquals(1, unmanagedOnly.size());
+        assertEquals(999, unmanagedOnly.get(0).userId());
+    }
+
     private static List<ResidencyAppItem> filterPicker(
             List<ResidencyAppItem> source, String query) {
         return ResidencyAppFilter.apply(

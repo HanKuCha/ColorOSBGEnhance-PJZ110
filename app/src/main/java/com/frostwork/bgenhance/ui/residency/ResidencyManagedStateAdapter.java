@@ -101,11 +101,17 @@ final class ResidencyManagedStateAdapter
                 action.setText(activeFilters
                         ? R.string.residency_clear_filters
                         : R.string.residency_add_app);
+                if (activeFilters) {
+                    action.setIcon(null);
+                } else {
+                    action.setIconResource(R.drawable.ic_residency_add);
+                }
                 action.setOnClickListener(view -> listener.onEmptyAction(activeFilters));
             } else {
                 title.setText(R.string.residency_load_error_title);
                 summary.setText(R.string.residency_load_error_summary);
                 action.setText(R.string.residency_retry);
+                action.setIcon(null);
                 action.setOnClickListener(view -> listener.onRetry());
             }
         }

@@ -71,8 +71,11 @@ public final class ResidencyAppFilter {
 
     private static boolean matchesQuery(ResidencyAppItem item, String query) {
         if (query.isEmpty()) return true;
-        return item.label().toLowerCase(Locale.ROOT).contains(query)
-                || item.packageName().toLowerCase(Locale.ROOT).contains(query);
+        if (item.label().toLowerCase(Locale.ROOT).contains(query)
+                || item.packageName().toLowerCase(Locale.ROOT).contains(query)) {
+            return true;
+        }
+        return item.userId() > 0 && String.valueOf(item.userId()).equals(query);
     }
 
     private static boolean matchesMode(AppResidencyPolicy policy, ModeFilter filter) {

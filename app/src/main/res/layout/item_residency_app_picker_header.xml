@@ -8,17 +8,17 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/page_heading_top"
-        android:gravity="center"
+        android:layout_marginTop="4dp"
+        android:gravity="start"
         android:text="@string/residency_picker_title"
         android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.PageTitle" />
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/page_heading_summary_top"
-        android:layout_marginBottom="@dimen/page_heading_bottom"
-        android:gravity="center"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="14dp"
+        android:gravity="start"
         android:text="@string/residency_picker_subtitle"
         android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.Summary" />
 
@@ -26,6 +26,7 @@
         style="@style/Widget.ColorOSBgEnhance.SearchField"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        app:endIconMode="clear_text"
         app:startIconDrawable="@drawable/ic_residency_search">
 
         <com.google.android.material.textfield.TextInputEditText
@@ -47,53 +48,99 @@
     <com.google.android.material.card.MaterialCardView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp">
+        android:layout_marginTop="10dp">
 
         <LinearLayout
-            android:id="@+id/residency_show_system_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:clickable="true"
-            android:focusable="true"
-            android:foreground="?attr/selectableItemBackground"
-            android:gravity="center_vertical"
-            android:importantForAccessibility="no"
-            android:minHeight="92dp"
-            android:orientation="horizontal"
-            android:paddingStart="18dp"
-            android:paddingTop="12dp"
-            android:paddingEnd="14dp"
-            android:paddingBottom="12dp">
+            android:orientation="vertical">
 
             <LinearLayout
-                android:id="@+id/residency_show_system_text"
-                android:layout_width="0dp"
+                android:id="@+id/residency_show_system_row"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:importantForAccessibility="noHideDescendants"
-                android:orientation="vertical"
-                android:paddingEnd="12dp">
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground"
+                android:gravity="center_vertical"
+                android:importantForAccessibility="no"
+                android:minHeight="@dimen/setting_row_min_height"
+                android:orientation="horizontal"
+                android:paddingStart="18dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="10dp">
 
-                <TextView
-                    android:id="@+id/residency_show_system_title"
-                    android:layout_width="match_parent"
+                <LinearLayout
+                    android:id="@+id/residency_show_system_text"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:text="@string/residency_show_system_apps"
-                    android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.SettingTitle" />
+                    android:layout_weight="1"
+                    android:importantForAccessibility="noHideDescendants"
+                    android:orientation="vertical"
+                    android:paddingEnd="12dp">
 
-                <TextView
-                    android:layout_width="match_parent"
+                    <TextView
+                        android:id="@+id/residency_show_system_title"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/residency_show_system_apps"
+                        android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.SettingTitle" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/residency_show_system_apps_summary"
+                        android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.Summary" />
+                </LinearLayout>
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/residency_show_system"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="@string/residency_show_system_apps_summary"
-                    android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.Summary" />
+                    android:contentDescription="@string/residency_show_system_apps_accessibility" />
             </LinearLayout>
 
-            <com.google.android.material.materialswitch.MaterialSwitch
-                android:id="@+id/residency_show_system"
-                android:layout_width="wrap_content"
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginStart="18dp"
+                android:layout_marginEnd="18dp"
+                android:background="@color/divider" />
+
+            <LinearLayout
+                android:id="@+id/residency_hide_managed_row"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:contentDescription="@string/residency_show_system_apps_accessibility" />
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground"
+                android:gravity="center_vertical"
+                android:importantForAccessibility="no"
+                android:minHeight="56dp"
+                android:orientation="horizontal"
+                android:paddingStart="18dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="8dp">
+
+                <TextView
+                    android:id="@+id/residency_hide_managed_title"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:importantForAccessibility="no"
+                    android:paddingEnd="12dp"
+                    android:text="@string/residency_hide_managed_apps"
+                    android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.SettingTitle" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/residency_hide_managed"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="@string/residency_hide_managed_apps_accessibility" />
+            </LinearLayout>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
@@ -101,7 +148,7 @@
         android:id="@+id/residency_result_count"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="18dp"
+        android:layout_marginTop="14dp"
         android:layout_marginBottom="8dp"
         android:accessibilityLiveRegion="polite"
         android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.SectionLabel"

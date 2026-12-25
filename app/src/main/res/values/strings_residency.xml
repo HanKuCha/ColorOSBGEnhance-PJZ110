@@ -16,6 +16,17 @@
     <string name="residency_show_system_apps">显示系统应用</string>
     <string name="residency_show_system_apps_summary">系统应用中包含重要组件，不能更改的项目会明确标出</string>
     <string name="residency_show_system_apps_accessibility">显示系统应用，系统应用中包含重要组件，不能更改的项目会明确标出</string>
+    <string name="residency_hide_managed_apps">隐藏已管理应用</string>
+    <string name="residency_hide_managed_apps_accessibility">隐藏已管理应用，仅显示尚未配置驻留规则的应用</string>
+    <string name="residency_global_banner_master_off">全局后台保护已关闭，以下规则暂不生效</string>
+    <string name="residency_global_banner_dry_run">当前处于观察模式，仅记录命中而不实际拦截</string>
+    <string name="residency_quick_enable">启用策略</string>
+    <string name="residency_quick_disable">停用策略</string>
+    <string name="residency_quick_enabled">已启用“%1$s”的策略</string>
+    <string name="residency_quick_disabled">已停用“%1$s”的策略</string>
+    <string name="residency_quick_deleted">已删除“%1$s”的规则</string>
+    <string name="residency_undo">撤销</string>
+    <string name="residency_restored">已恢复“%1$s”的规则</string>
     <string name="residency_add_app">添加应用</string>
     <string name="residency_retry">重试</string>
     <string name="residency_clear_filters">清除筛选</string>
@@ -46,6 +57,7 @@
     <string name="residency_import_saving">正在保存设置…</string>
     <string name="residency_import_summary">新增 %1$d · 更新 %2$d · 不变 %3$d · 跳过 %4$d</string>
     <string name="residency_import_details">当前总开关、默认模式和未选中的规则不会被修改</string>
+    <string name="residency_import_details_update_no_kill">当前总开关、默认模式和未选中的规则不会被修改；未开启“同时开启后台保护”时，更新已有规则会移除其后台保护配置</string>
     <string name="residency_import_selection_count">已选择 %1$d / %2$d</string>
     <string name="residency_import_status_new">新增</string>
     <string name="residency_import_status_update">更新</string>

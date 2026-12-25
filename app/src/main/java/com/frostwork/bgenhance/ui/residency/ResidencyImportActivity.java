@@ -1,9 +1,9 @@
 package com.frostwork.bgenhance.ui.residency;
 
 import android.content.Intent;
-import android.content.res.Configuration;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
@@ -27,10 +27,12 @@ import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.snackbar.Snackbar;
 import java.io.IOException;
 import java.io.InputStream;
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -95,8 +97,7 @@ public final class ResidencyImportActivity extends AppCompatActivity {
                     STATE_SELECTION_CUSTOMIZED, false);
             String uri = savedInstanceState.getString(STATE_URI);
             if (uri != null && !uri.isEmpty()) {
-                currentUri = Uri.parse(uri);
-                loadFile(currentUri);
+                loadFile(Uri.parse(uri), false);
             }
         }
     }
@@ -146,6 +147,10 @@ public final class ResidencyImportActivity extends AppCompatActivity {
         toolbar.setNavigationOnClickListener(view -> finish());
         findViewById(R.id.residency_import_choose).setOnClickListener(view -> chooseFile());
         findViewById(R.id.residency_import_reselect).setOnClickListener(view -> chooseFile());
+        View killRow = findViewById(R.id.residency_import_kill_row);
+        if (killRow != null) {
+            killRow.setOnClickListener(view -> killProtection.toggle());
+        }
         selectAll.setOnClickListener(view -> adapter.selectAll(!adapter.allEligibleSelected()));
         apply.setOnClickListener(view -> applyImport());
         killProtection.setOnCheckedChangeListener((button, checked) -> {
@@ -157,9 +162,7 @@ public final class ResidencyImportActivity extends AppCompatActivity {
 
     private void chooseFile() {
         if (busy) return;
-        fileLauncher.launch(new String[] {
-                "application/json", "text/json", "text/plain", "application/octet-stream"
-        });
+        fileLauncher.launch(new String[] { "*/*" });
     }
 
     private void onFileSelected(Uri uri) {
@@ -170,23 +173,22 @@ public final class ResidencyImportActivity extends AppCompatActivity {
         } catch (SecurityException ignored) {
             // The temporary OpenDocument grant remains valid for this Activity instance.
         }
-        restoredSelection = null;
-        selectionCustomized = false;
-        currentUri = uri;
-        loadFile(uri);
+        loadFile(uri, legacyResult != null);
     }
 
-    private void loadFile(Uri uri) {
-        legacyResult = null;
-        importPlan = null;
-        previewDocument = null;
-        previewImportablePackages = Collections.emptySet();
-        previewLabels = Collections.emptyMap();
-        showPageHeading(true);
-        initialSummary.setText(R.string.residency_import_initial_summary);
-        initialState.setVisibility(View.VISIBLE);
-        previewState.setVisibility(View.GONE);
-        adapter.submit(Collections.emptyList(), Collections.emptyMap(), Collections.emptySet());
+    private void loadFile(Uri uri, boolean preserveCurrentOnFailure) {
+        if (!preserveCurrentOnFailure) {
+            legacyResult = null;
+            importPlan = null;
+            previewDocument = null;
+            previewImportablePackages = Collections.emptySet();
+            previewLabels = Collections.emptyMap();
+            showPageHeading(true);
+            initialSummary.setText(R.string.residency_import_initial_summary);
+            initialState.setVisibility(View.VISIBLE);
+            previewState.setVisibility(View.GONE);
+            adapter.submit(Collections.emptyList(), Collections.emptyMap(), Collections.emptySet());
+        }
         int generation = requestGeneration.incrementAndGet();
         showProgress(R.string.residency_import_reading);
         executor.execute(() -> {
@@ -195,9 +197,14 @@ public final class ResidencyImportActivity extends AppCompatActivity {
                 if (generation != requestGeneration.get() || isFinishing()) return;
                 hideProgress();
                 if (result.error != null) {
-                    showLoadError(result.error);
+                    showLoadError(result.error, preserveCurrentOnFailure && legacyResult != null);
                     return;
                 }
+                if (preserveCurrentOnFailure) {
+                    restoredSelection = null;
+                    selectionCustomized = false;
+                }
+                currentUri = uri;
                 renderPreview(result);
             });
         });
@@ -229,7 +236,7 @@ public final class ResidencyImportActivity extends AppCompatActivity {
                     ? LoadError.TOO_LARGE : LoadError.INVALID_UTF8);
         } catch (LegacyHansImportException exception) {
             return LoadResult.error(LoadError.INVALID_DOCUMENT);
-        } catch (IOException exception) {
+        } catch (IOException | SecurityException exception) {
             return LoadResult.error(LoadError.OPEN);
         } catch (RuntimeException exception) {
             return LoadResult.error(LoadError.CURRENT_SETTINGS);
@@ -272,8 +279,10 @@ public final class ResidencyImportActivity extends AppCompatActivity {
                 killProtection.isChecked());
         Set<String> selection = preserveSelection
                 ? previousSelection : importPlan.defaultSelectedPackages();
+        List<ResidencyLegacyImportPlan.Entry> sortedEntries = sortedPreviewEntries(
+                importPlan.entries(), previewLabels);
         suppressSelectionCallback = true;
-        adapter.submit(importPlan.entries(), previewLabels, selection);
+        adapter.submit(sortedEntries, previewLabels, selection);
         suppressSelectionCallback = false;
         summary.setText(getString(
                 R.string.residency_import_summary,
@@ -281,9 +290,42 @@ public final class ResidencyImportActivity extends AppCompatActivity {
                 importPlan.updateCount(),
                 importPlan.unchangedCount(),
                 importPlan.skippedCount()));
-        details.setText(importPlan.entries().isEmpty()
-                ? R.string.residency_import_empty : R.string.residency_import_details);
+        if (importPlan.entries().isEmpty()) {
+            details.setText(R.string.residency_import_empty);
+        } else if (importPlan.updateCount() > 0 && !killProtection.isChecked()) {
+            details.setText(R.string.residency_import_details_update_no_kill);
+        } else {
+            details.setText(R.string.residency_import_details);
+        }
         renderSelection();
+    }
+
+    private static List<ResidencyLegacyImportPlan.Entry> sortedPreviewEntries(
+            List<ResidencyLegacyImportPlan.Entry> entries,
+            Map<String, String> labels) {
+        List<ResidencyLegacyImportPlan.Entry> sorted = new ArrayList<>(entries);
+        Collator collator = Collator.getInstance();
+        sorted.sort((left, right) -> {
+            int statusCompare = Integer.compare(
+                    statusSortRank(left.status()), statusSortRank(right.status()));
+            if (statusCompare != 0) return statusCompare;
+            String leftLabel = labels.getOrDefault(left.packageName(), left.packageName());
+            String rightLabel = labels.getOrDefault(right.packageName(), right.packageName());
+            int labelCompare = collator.compare(leftLabel, rightLabel);
+            if (labelCompare != 0) return labelCompare;
+            return left.packageName().compareTo(right.packageName());
+        });
+        return sorted;
+    }
+
+    private static int statusSortRank(ResidencyLegacyImportPlan.Status status) {
+        switch (status) {
+            case NEW: return 0;
+            case UPDATE: return 1;
+            case UNCHANGED: return 2;
+            case SKIPPED: return 3;
+            default: return 4;
+        }
     }
 
     private void onSelectionChanged() {
@@ -361,7 +403,7 @@ public final class ResidencyImportActivity extends AppCompatActivity {
         pageContent.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
 
-    private void showLoadError(LoadError error) {
+    private void showLoadError(LoadError error, boolean keepExistingPreview) {
         int message;
         switch (error) {
             case TOO_LARGE: message = R.string.residency_import_error_large; break;
@@ -371,16 +413,19 @@ public final class ResidencyImportActivity extends AppCompatActivity {
             case OPEN:
             default: message = R.string.residency_import_error_open; break;
         }
-        legacyResult = null;
-        importPlan = null;
-        previewDocument = null;
-        previewImportablePackages = Collections.emptySet();
-        previewLabels = Collections.emptyMap();
-        previewState.setVisibility(View.GONE);
-        initialState.setVisibility(View.VISIBLE);
-        showPageHeading(true);
-        initialSummary.setText(message);
-        apply.setEnabled(false);
+        if (!keepExistingPreview) {
+            currentUri = null;
+            legacyResult = null;
+            importPlan = null;
+            previewDocument = null;
+            previewImportablePackages = Collections.emptySet();
+            previewLabels = Collections.emptyMap();
+            previewState.setVisibility(View.GONE);
+            initialState.setVisibility(View.VISIBLE);
+            showPageHeading(true);
+            initialSummary.setText(message);
+            apply.setEnabled(false);
+        }
         Snackbar.make(findViewById(android.R.id.content), message, Snackbar.LENGTH_LONG).show();
     }
 

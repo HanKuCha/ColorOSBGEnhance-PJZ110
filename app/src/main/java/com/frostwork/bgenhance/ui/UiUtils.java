@@ -9,6 +9,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsetsController;
+import android.view.inputmethod.InputMethodManager;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -25,6 +26,14 @@ public final class UiUtils {
 
     public static int dp(Context context, int value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
+    }
+
+    public static void hideKeyboard(View view) {
+        if (view == null) return;
+        InputMethodManager imm = view.getContext().getSystemService(InputMethodManager.class);
+        if (imm != null && view.getWindowToken() != null) {
+            imm.hideSoftInputFromWindow(view.getWindowToken(), 0);
+        }
     }
 
     public static int themeColor(Context context, int attrRes, int fallbackColorRes) {

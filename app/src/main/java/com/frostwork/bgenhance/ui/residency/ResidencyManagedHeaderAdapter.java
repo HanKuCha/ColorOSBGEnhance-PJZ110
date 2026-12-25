@@ -19,6 +19,7 @@ import java.util.Objects;
 final class ResidencyManagedHeaderAdapter
         extends RecyclerView.Adapter<ResidencyManagedHeaderAdapter.HeaderViewHolder> {
     private static final Object PAYLOAD_RESULT_COUNT = new Object();
+    private static final Object PAYLOAD_GLOBAL_BANNER = new Object();
 
     interface Listener {
         void onQueryChanged(String query);
@@ -32,6 +33,8 @@ final class ResidencyManagedHeaderAdapter
     private int statusFilterIndex;
     private boolean filtersVisible;
     @Nullable private String resultCount;
+    @Nullable private String globalBanner;
+    private boolean globalBannerWarning;
 
     ResidencyManagedHeaderAdapter(
             String query,
@@ -61,8 +64,14 @@ final class ResidencyManagedHeaderAdapter
             @NonNull HeaderViewHolder holder,
             int position,
             @NonNull List<Object> payloads) {
-        if (containsOnlyResultCountPayload(payloads)) {
-            holder.bindResultCount();
+        if (!payloads.isEmpty() && containsOnlyPartialPayloads(payloads)) {
+            for (Object payload : payloads) {
+                if (payload == PAYLOAD_RESULT_COUNT) {
+                    holder.bindResultCount();
+                } else if (payload == PAYLOAD_GLOBAL_BANNER) {
+                    holder.bindGlobalBanner();
+                }
+            }
             return;
         }
         onBindViewHolder(holder, position);
@@ -103,10 +112,20 @@ final class ResidencyManagedHeaderAdapter
         }
     }
 
-    private static boolean containsOnlyResultCountPayload(List<Object> payloads) {
-        if (payloads.isEmpty()) return false;
+    void setGlobalBanner(@Nullable String text, boolean warning) {
+        if (Objects.equals(this.globalBanner, text) && this.globalBannerWarning == warning) {
+            return;
+        }
+        this.globalBanner = text;
+        this.globalBannerWarning = warning;
+        notifyItemChanged(0, PAYLOAD_GLOBAL_BANNER);
+    }
+
+    private static boolean containsOnlyPartialPayloads(List<Object> payloads) {
         for (Object payload : payloads) {
-            if (payload != PAYLOAD_RESULT_COUNT) return false;
+            if (payload != PAYLOAD_RESULT_COUNT && payload != PAYLOAD_GLOBAL_BANNER) {
+                return false;
+            }
         }
         return true;
     }
@@ -128,6 +147,7 @@ final class ResidencyManagedHeaderAdapter
         private final MaterialAutoCompleteTextView modeFilter;
         private final MaterialAutoCompleteTextView statusFilter;
         private final TextView count;
+        @Nullable private final TextView banner;
         private final String[] modes;
         private final String[] statuses;
         private boolean binding;
@@ -139,6 +159,7 @@ final class ResidencyManagedHeaderAdapter
             modeFilter = itemView.findViewById(R.id.residency_mode_filter);
             statusFilter = itemView.findViewById(R.id.residency_status_filter);
             count = itemView.findViewById(R.id.residency_result_count);
+            banner = itemView.findViewById(R.id.residency_global_banner);
             modes = itemView.getResources().getStringArray(R.array.residency_mode_filters);
             statuses = itemView.getResources().getStringArray(R.array.residency_status_filters);
             ResidencyDropdowns.setItems(modeFilter, modes);
@@ -192,6 +213,7 @@ final class ResidencyManagedHeaderAdapter
             modeFilter.setText(modes[modeFilterIndex], false);
             statusFilter.setText(statuses[statusFilterIndex], false);
             filters.setVisibility(filtersVisible ? View.VISIBLE : View.GONE);
+            bindGlobalBanner();
             bindResultCount();
             binding = false;
         }
@@ -199,6 +221,20 @@ final class ResidencyManagedHeaderAdapter
         void bindResultCount() {
             count.setText(resultCount == null ? "" : resultCount);
             count.setVisibility(resultCount == null ? View.GONE : View.VISIBLE);
+        }
+
+        void bindGlobalBanner() {
+            if (banner == null) return;
+            if (globalBanner == null || globalBanner.isEmpty()) {
+                banner.setVisibility(View.GONE);
+                return;
+            }
+            banner.setVisibility(View.VISIBLE);
+            banner.setText(globalBanner);
+            banner.setBackgroundResource(globalBannerWarning
+                    ? R.drawable.bg_notice_warning : R.drawable.bg_notice_info);
+            banner.setTextColor(banner.getContext().getColor(globalBannerWarning
+                    ? R.color.banner_warning_text : R.color.status_info_text));
         }
     }
 }

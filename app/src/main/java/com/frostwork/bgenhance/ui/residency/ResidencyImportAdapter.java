@@ -6,6 +6,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 import com.frostwork.bgenhance.R;
 import com.frostwork.bgenhance.residency.model.AppResidencyPolicy;
@@ -40,18 +41,28 @@ final class ResidencyImportAdapter
             List<ResidencyLegacyImportPlan.Entry> nextEntries,
             Map<String, String> nextLabels,
             Collection<String> initialSelection) {
-        int previousCount = entries.size();
-        entries = Collections.unmodifiableList(new ArrayList<>(nextEntries));
-        labels = Objects.requireNonNull(nextLabels, "nextLabels");
-        selectedPackages.clear();
+        List<ResidencyLegacyImportPlan.Entry> oldEntries = entries;
+        Map<String, String> oldLabels = labels;
+        Set<String> oldSelected = new LinkedHashSet<>(selectedPackages);
+
+        List<ResidencyLegacyImportPlan.Entry> replacement =
+                Collections.unmodifiableList(new ArrayList<>(nextEntries));
+        Map<String, String> replacementLabels = Objects.requireNonNull(nextLabels, "nextLabels");
+        LinkedHashSet<String> nextSelected = new LinkedHashSet<>();
         for (String packageName : initialSelection) {
-            ResidencyLegacyImportPlan.Entry entry = findEntry(packageName);
+            ResidencyLegacyImportPlan.Entry entry = findEntry(replacement, packageName);
             if (entry != null && entry.status() != ResidencyLegacyImportPlan.Status.SKIPPED) {
-                selectedPackages.add(packageName);
+                nextSelected.add(packageName);
             }
         }
-        if (previousCount > 0) notifyItemRangeRemoved(0, previousCount);
-        if (!entries.isEmpty()) notifyItemRangeInserted(0, entries.size());
+
+        DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new ImportDiff(
+                oldEntries, replacement, oldLabels, replacementLabels, oldSelected, nextSelected));
+        entries = replacement;
+        labels = replacementLabels;
+        selectedPackages.clear();
+        selectedPackages.addAll(nextSelected);
+        diff.dispatchUpdatesTo(this);
         listener.onSelectionChanged();
     }
 
@@ -109,8 +120,9 @@ final class ResidencyImportAdapter
         if (changed) listener.onSelectionChanged();
     }
 
-    private ResidencyLegacyImportPlan.Entry findEntry(String packageName) {
-        for (ResidencyLegacyImportPlan.Entry entry : entries) {
+    private static ResidencyLegacyImportPlan.Entry findEntry(
+            List<ResidencyLegacyImportPlan.Entry> list, String packageName) {
+        for (ResidencyLegacyImportPlan.Entry entry : list) {
             if (entry.packageName().equals(packageName)) return entry;
         }
         return null;
@@ -145,6 +157,7 @@ final class ResidencyImportAdapter
             packageName.setText(entry.packageName());
             changes.setText(changeText);
             status.setText(statusText);
+            applyStatusStyle(context, entry.status());
             checkBox.setOnCheckedChangeListener(null);
             checkBox.setChecked(selectedPackages.contains(entry.packageName()));
             checkBox.setEnabled(enabled);
@@ -163,6 +176,76 @@ final class ResidencyImportAdapter
             itemView.setOnClickListener(enabled ? view -> {
                 checkBox.setChecked(!selectedPackages.contains(entry.packageName()));
             } : null);
+        }
+
+        private void applyStatusStyle(Context context, ResidencyLegacyImportPlan.Status kind) {
+            switch (kind) {
+                case NEW:
+                    status.setBackgroundResource(R.drawable.bg_mode_active);
+                    status.setTextColor(context.getColor(R.color.mode_active_text));
+                    break;
+                case UPDATE:
+                    status.setBackgroundResource(R.drawable.bg_diagnostics_status_warning);
+                    status.setTextColor(context.getColor(R.color.banner_warning_text));
+                    break;
+                case SKIPPED:
+                    status.setBackgroundResource(R.drawable.bg_diagnostics_status_error);
+                    status.setTextColor(context.getColor(R.color.status_error_text));
+                    break;
+                case UNCHANGED:
+                default:
+                    status.setBackgroundResource(R.drawable.bg_residency_badge_neutral);
+                    status.setTextColor(context.getColor(R.color.chip_text));
+                    break;
+            }
+        }
+    }
+
+    private static final class ImportDiff extends DiffUtil.Callback {
+        private final List<ResidencyLegacyImportPlan.Entry> oldEntries;
+        private final List<ResidencyLegacyImportPlan.Entry> newEntries;
+        private final Map<String, String> oldLabels;
+        private final Map<String, String> newLabels;
+        private final Set<String> oldSelected;
+        private final Set<String> newSelected;
+
+        ImportDiff(
+                List<ResidencyLegacyImportPlan.Entry> oldEntries,
+                List<ResidencyLegacyImportPlan.Entry> newEntries,
+                Map<String, String> oldLabels,
+                Map<String, String> newLabels,
+                Set<String> oldSelected,
+                Set<String> newSelected) {
+            this.oldEntries = oldEntries;
+            this.newEntries = newEntries;
+            this.oldLabels = oldLabels;
+            this.newLabels = newLabels;
+            this.oldSelected = oldSelected;
+            this.newSelected = newSelected;
+        }
+
+        @Override
+        public int getOldListSize() { return oldEntries.size(); }
+
+        @Override
+        public int getNewListSize() { return newEntries.size(); }
+
+        @Override
+        public boolean areItemsTheSame(int oldPos, int newPos) {
+            return oldEntries.get(oldPos).packageName()
+                    .equals(newEntries.get(newPos).packageName());
+        }
+
+        @Override
+        public boolean areContentsTheSame(int oldPos, int newPos) {
+            ResidencyLegacyImportPlan.Entry a = oldEntries.get(oldPos);
+            ResidencyLegacyImportPlan.Entry b = newEntries.get(newPos);
+            String pkg = a.packageName();
+            return a.status() == b.status()
+                    && oldSelected.contains(pkg) == newSelected.contains(pkg)
+                    && Objects.equals(oldLabels.get(pkg), newLabels.get(pkg))
+                    && Objects.equals(a.currentPolicy(), b.currentPolicy())
+                    && Objects.equals(a.importedPolicy(), b.importedPolicy());
         }
     }
 

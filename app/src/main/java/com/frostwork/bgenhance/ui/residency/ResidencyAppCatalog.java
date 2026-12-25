@@ -42,12 +42,16 @@ public final class ResidencyAppCatalog {
     }
 
     public List<ResidencyAppItem> load(Source source) {
+        return load(source, true);
+    }
+
+    public List<ResidencyAppItem> load(Source source, boolean includeSystemApps) {
         ModuleConfigRepository.ensureInitialized(context);
         ResidencyPolicyDocument document = ModuleConfigRepository.readResidencyPolicy(context);
         if (source == Source.MANAGED) {
             return loadManaged(document);
         }
-        return loadPicker(document);
+        return loadPicker(document, includeSystemApps);
     }
 
     public ResidencyAppItem loadSingle(String packageName) {
@@ -93,7 +97,8 @@ public final class ResidencyAppCatalog {
     }
 
     @SuppressWarnings("deprecation")
-    private List<ResidencyAppItem> loadPicker(ResidencyPolicyDocument document) {
+    private List<ResidencyAppItem> loadPicker(
+            ResidencyPolicyDocument document, boolean includeSystemApps) {
         Map<AppInstanceKey, AppResidencyPolicy> policies = index(document);
         int currentUserId = currentUserId();
         UserHandle currentUser = Process.myUserHandle();
@@ -101,13 +106,19 @@ public final class ResidencyAppCatalog {
         int flags = PackageManager.MATCH_DISABLED_COMPONENTS
                 | PackageManager.MATCH_DIRECT_BOOT_AWARE
                 | PackageManager.MATCH_DIRECT_BOOT_UNAWARE;
+        int systemMask = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
         LinkedHashMap<AppInstanceKey, ResidencyAppItem> result = new LinkedHashMap<>();
         for (ApplicationInfo info : packageManager.getInstalledApplications(flags)) {
             if (!matches(currentUser, info, currentUserId)) continue;
+            boolean systemApp = (info.flags & systemMask) != 0;
+            boolean isLaunchable = launchable.contains(info.packageName);
+            if (!includeSystemApps && (systemApp || !isLaunchable)) {
+                continue;
+            }
             AppInstanceKey key = AppInstanceKey.fromUid(info.packageName, info.uid);
-            result.put(key, createInstalled(info, policies.get(key), launchable.contains(key.packageName())));
+            result.put(key, createInstalled(info, policies.get(key), isLaunchable));
         }
-        addProfileLauncherEntries(policies, currentUser, result);
+        addProfileLauncherEntries(policies, currentUser, result, includeSystemApps);
         List<ResidencyAppItem> items = new ArrayList<>(result.values());
         sort(items);
         return Collections.unmodifiableList(items);
@@ -116,10 +127,12 @@ public final class ResidencyAppCatalog {
     private void addProfileLauncherEntries(
             Map<AppInstanceKey, AppResidencyPolicy> policies,
             UserHandle currentUser,
-            Map<AppInstanceKey, ResidencyAppItem> result) {
+            Map<AppInstanceKey, ResidencyAppItem> result,
+            boolean includeSystemApps) {
         UserManager userManager = context.getSystemService(UserManager.class);
         LauncherApps launcherApps = context.getSystemService(LauncherApps.class);
         if (userManager == null || launcherApps == null) return;
+        int systemMask = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
         Set<UserHandle> visible = new HashSet<>(userManager.getUserProfiles());
         for (UserHandle profile : launcherApps.getProfiles()) {
             if (profile == null || profile.equals(currentUser) || !visible.contains(profile)) {
@@ -144,6 +157,9 @@ public final class ResidencyAppCatalog {
                 }
                 if (info.uid < 0 || !matches(profile, info,
                         AppInstanceKey.fromUid(info.packageName, info.uid).userId())) {
+                    continue;
+                }
+                if (!includeSystemApps && (info.flags & systemMask) != 0) {
                     continue;
                 }
                 AppInstanceKey key = AppInstanceKey.fromUid(info.packageName, info.uid);

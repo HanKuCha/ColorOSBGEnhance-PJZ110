@@ -23,17 +23,25 @@ final class ResidencyAppPickerHeaderAdapter
     interface Listener {
         void onQueryChanged(String query);
         void onShowSystemAppsChanged(boolean showSystemApps);
+        default void onHideManagedAppsChanged(boolean hideManagedApps) {}
     }
 
     private final Listener listener;
     private String query;
     private boolean showSystemApps;
+    private boolean hideManagedApps;
     @Nullable private String resultCount;
 
     ResidencyAppPickerHeaderAdapter(
             String query, boolean showSystemApps, Listener listener) {
+        this(query, showSystemApps, false, listener);
+    }
+
+    ResidencyAppPickerHeaderAdapter(
+            String query, boolean showSystemApps, boolean hideManagedApps, Listener listener) {
         this.query = query == null ? "" : query;
         this.showSystemApps = showSystemApps;
+        this.hideManagedApps = hideManagedApps;
         this.listener = Objects.requireNonNull(listener, "listener");
     }
 
@@ -75,6 +83,10 @@ final class ResidencyAppPickerHeaderAdapter
         return showSystemApps;
     }
 
+    boolean hideManagedApps() {
+        return hideManagedApps;
+    }
+
     void setResultCount(@Nullable String resultCount) {
         if (Objects.equals(this.resultCount, resultCount)) return;
         this.resultCount = resultCount;
@@ -90,17 +102,20 @@ final class ResidencyAppPickerHeaderAdapter
     }
 
     void resetFilters() {
-        if (query.isEmpty() && !showSystemApps) return;
+        if (query.isEmpty() && !showSystemApps && !hideManagedApps) return;
         query = "";
         showSystemApps = false;
+        hideManagedApps = false;
         notifyItemChanged(0);
         listener.onQueryChanged("");
         listener.onShowSystemAppsChanged(false);
+        listener.onHideManagedAppsChanged(false);
     }
 
     final class HeaderViewHolder extends RecyclerView.ViewHolder {
         private final TextInputEditText search;
         private final MaterialSwitch showSystem;
+        @Nullable private final MaterialSwitch hideManaged;
         private final TextView count;
         private boolean binding;
 
@@ -108,9 +123,14 @@ final class ResidencyAppPickerHeaderAdapter
             super(itemView);
             search = itemView.findViewById(R.id.residency_search);
             showSystem = itemView.findViewById(R.id.residency_show_system);
+            hideManaged = itemView.findViewById(R.id.residency_hide_managed);
             count = itemView.findViewById(R.id.residency_result_count);
             itemView.findViewById(R.id.residency_show_system_row)
                     .setOnClickListener(view -> showSystem.toggle());
+            View hideManagedRow = itemView.findViewById(R.id.residency_hide_managed_row);
+            if (hideManagedRow != null && hideManaged != null) {
+                hideManagedRow.setOnClickListener(view -> hideManaged.toggle());
+            }
             search.addTextChangedListener(new TextWatcher() {
                 @Override
                 public void beforeTextChanged(
@@ -132,6 +152,13 @@ final class ResidencyAppPickerHeaderAdapter
                 showSystemApps = checked;
                 listener.onShowSystemAppsChanged(checked);
             });
+            if (hideManaged != null) {
+                hideManaged.setOnCheckedChangeListener((button, checked) -> {
+                    if (binding) return;
+                    hideManagedApps = checked;
+                    listener.onHideManagedAppsChanged(checked);
+                });
+            }
         }
 
         void bind() {
@@ -142,6 +169,9 @@ final class ResidencyAppPickerHeaderAdapter
                 search.setSelection(search.length());
             }
             showSystem.setChecked(showSystemApps);
+            if (hideManaged != null) {
+                hideManaged.setChecked(hideManagedApps);
+            }
             bindResultCount();
             binding = false;
         }

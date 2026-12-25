@@ -19,9 +19,13 @@ final class ResidencyDropdowns {
     static void updatePopupHeight(MaterialAutoCompleteTextView field) {
         int itemCount = field.getAdapter() == null ? 0 : field.getAdapter().getCount();
         int availableHeight = maxAvailableHeightPx(field);
-        field.setDropDownHeight(availableHeight > 0
+        int height = availableHeight > 0
                 ? popupHeightPx(field.getContext(), itemCount, availableHeight)
-                : popupHeightPx(field.getContext(), itemCount));
+                : 0;
+        if (height <= 0 && itemCount > 0) {
+            height = popupHeightPx(field.getContext(), itemCount);
+        }
+        field.setDropDownHeight(height);
     }
 
     static int popupHeightPx(Context context, int itemCount) {

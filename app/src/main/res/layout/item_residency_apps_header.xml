@@ -8,19 +8,34 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/page_heading_top"
-        android:gravity="center"
+        android:layout_marginTop="4dp"
+        android:gravity="start"
         android:text="@string/residency_apps_title"
         android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.PageTitle" />
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/page_heading_summary_top"
-        android:layout_marginBottom="@dimen/page_heading_bottom"
-        android:gravity="center"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="12dp"
+        android:gravity="start"
         android:text="@string/residency_apps_subtitle"
         android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.Summary" />
+
+    <TextView
+        android:id="@+id/residency_global_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="12dp"
+        android:accessibilityLiveRegion="polite"
+        android:background="@drawable/bg_notice_warning"
+        android:paddingStart="14dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="10dp"
+        android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.Summary"
+        android:textColor="@color/banner_warning_text"
+        android:visibility="gone" />
 
     <LinearLayout
         android:id="@+id/residency_filters"
@@ -33,6 +48,7 @@
             style="@style/Widget.ColorOSBgEnhance.SearchField"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            app:endIconMode="clear_text"
             app:startIconDrawable="@drawable/ic_residency_search">
 
             <com.google.android.material.textfield.TextInputEditText
@@ -54,7 +70,7 @@
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp">
+            android:layout_marginTop="10dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -66,12 +82,12 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
-                    android:minHeight="76dp"
+                    android:minHeight="58dp"
                     android:orientation="horizontal"
-                    android:paddingStart="18dp"
-                    android:paddingTop="10dp"
-                    android:paddingEnd="14dp"
-                    android:paddingBottom="10dp">
+                    android:paddingStart="16dp"
+                    android:paddingTop="6dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="6dp">
 
                     <TextView
                         android:id="@+id/residency_mode_filter_label"
@@ -100,8 +116,8 @@
                 <View
                     android:layout_width="match_parent"
                     android:layout_height="1dp"
-                    android:layout_marginStart="18dp"
-                    android:layout_marginEnd="18dp"
+                    android:layout_marginStart="16dp"
+                    android:layout_marginEnd="16dp"
                     android:background="@color/divider" />
 
                 <LinearLayout
@@ -109,12 +125,12 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
-                    android:minHeight="76dp"
+                    android:minHeight="58dp"
                     android:orientation="horizontal"
-                    android:paddingStart="18dp"
-                    android:paddingTop="10dp"
-                    android:paddingEnd="14dp"
-                    android:paddingBottom="10dp">
+                    android:paddingStart="16dp"
+                    android:paddingTop="6dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="6dp">
 
                     <TextView
                         android:id="@+id/residency_status_filter_label"
@@ -147,7 +163,7 @@
         android:id="@+id/residency_result_count"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="18dp"
+        android:layout_marginTop="14dp"
         android:layout_marginBottom="8dp"
         android:accessibilityLiveRegion="polite"
         android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.SectionLabel"
