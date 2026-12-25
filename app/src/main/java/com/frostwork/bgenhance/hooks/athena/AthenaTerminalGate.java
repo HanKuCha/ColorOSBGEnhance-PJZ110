@@ -61,6 +61,7 @@ public final class AthenaTerminalGate {
     private final ThreadLocal<Integer> memoryGuardScopeDepth = new ThreadLocal<>();
     private volatile Activation activation;
     private volatile String resolvedProfileJson;
+    private volatile boolean shutDown;
     private boolean installAttempted;
     private String installationStatus;
 
@@ -150,12 +151,14 @@ public final class AthenaTerminalGate {
     }
 
     public synchronized void shutdown() {
+        shutDown = true;
         Activation current = activation;
         if (current != null) current.active = false;
         activation = null;
     }
 
     public synchronized String install(ClassLoader loader) {
+        if (shutDown) return "FAILED_FAIL_OPEN:SHUTDOWN";
         if (installAttempted) return installationStatus;
         installAttempted = true;
         installationStatus = "FAILED_FAIL_OPEN:INSTALL_EXCEPTION";
@@ -360,10 +363,13 @@ public final class AthenaTerminalGate {
             identity = current.adapter.resolveCandidate(HookUtils.objectArg(chain, 0));
         } catch (Throwable error) {
             recordFailOpen(event(profile, null));
-            return proceedForProfile(chain, profile);
+            return chain.proceed();
         }
-        return shouldBlock(identity, profile)
-                ? null : proceedForProfile(chain, profile);
+        EvaluationOutcome outcome = evaluateAndRecord(identity, profile);
+        if (outcome == EvaluationOutcome.BLOCK) return null;
+        return outcome == EvaluationOutcome.ALLOW
+                ? proceedForProfile(chain, profile)
+                : chain.proceed();
     }
 
     Object interceptMemoryGroup(XposedInterface.Chain chain) throws Throwable {
@@ -380,10 +386,13 @@ public final class AthenaTerminalGate {
             identity = current.adapter.resolveGroup(HookUtils.objectArg(chain, 0));
         } catch (Throwable error) {
             recordFailOpen(event(profile, null));
-            return proceedForProfile(chain, profile);
+            return chain.proceed();
         }
-        return shouldBlock(identity, profile)
-                ? null : proceedForProfile(chain, profile);
+        EvaluationOutcome outcome = evaluateAndRecord(identity, profile);
+        if (outcome == EvaluationOutcome.BLOCK) return null;
+        return outcome == EvaluationOutcome.ALLOW
+                ? proceedForProfile(chain, profile)
+                : chain.proceed();
     }
 
     Object interceptMemoryShared(XposedInterface.Chain chain) throws Throwable {
@@ -392,7 +401,7 @@ public final class AthenaTerminalGate {
 
     private Object interceptMemoryShared(
             XposedInterface.Chain chain, Activation current) throws Throwable {
-        return interceptMemoryScalar(chain, current, 6, 9);
+        return interceptMemoryScalar(chain, current, 5, 6, 9);
     }
 
     Object interceptMemoryEntry(XposedInterface.Chain chain) throws Throwable {
@@ -401,18 +410,22 @@ public final class AthenaTerminalGate {
 
     private Object interceptMemoryEntry(
             XposedInterface.Chain chain, Activation current) throws Throwable {
-        return interceptMemoryScalar(chain, current, 5, 8);
+        return interceptMemoryScalar(chain, current, 4, 5, 8);
     }
 
     private Object interceptMemoryScalar(
             XposedInterface.Chain chain,
             Activation current,
-            int codeIndex,
+            int origCodeIndex,
+            int effCodeIndex,
             int packageIndex) throws Throwable {
         if (!isActive(current) || isInMemoryGuardScope()) return chain.proceed();
         int code;
         try {
-            code = HookUtils.intArg(chain, codeIndex, -1);
+            code = HookUtils.intArg(chain, effCodeIndex, -1);
+            if (code <= 0) {
+                code = HookUtils.intArg(chain, origCodeIndex, -1);
+            }
         } catch (Throwable error) {
             recordFailOpen(event(unknownActionProfile(-1), null));
             return chain.proceed();
@@ -428,7 +441,7 @@ public final class AthenaTerminalGate {
             if (!(processValue instanceof String)
                     || !(packageValue instanceof String)) {
                 recordFailOpen(event(profile, null));
-                return proceedWithinMemoryGuardScope(chain);
+                return chain.proceed();
             }
             identity = current.adapter.resolveScalar(
                     HookUtils.intArg(chain, 0, -1),
@@ -437,10 +450,13 @@ public final class AthenaTerminalGate {
                     (String) packageValue);
         } catch (Throwable error) {
             recordFailOpen(event(profile, null));
-            return proceedWithinMemoryGuardScope(chain);
+            return chain.proceed();
         }
-        return shouldBlock(identity, profile)
-                ? null : proceedWithinMemoryGuardScope(chain);
+        EvaluationOutcome outcome = evaluateAndRecord(identity, profile);
+        if (outcome == EvaluationOutcome.BLOCK) return null;
+        return outcome == EvaluationOutcome.ALLOW
+                ? proceedWithinMemoryGuardScope(chain)
+                : chain.proceed();
     }
 
     private Object proceedForProfile(XposedInterface.Chain chain, ActionProfile profile)
@@ -517,10 +533,17 @@ public final class AthenaTerminalGate {
 
     private boolean shouldBlock(
             IdentityResolution resolution, ActionProfile profile) {
+        return evaluateAndRecord(resolution, profile) == EvaluationOutcome.BLOCK;
+    }
+
+    private EvaluationOutcome evaluateAndRecord(
+            IdentityResolution resolution, ActionProfile profile) {
         KillEvaluation evaluation = evaluate(resolution, profile);
-        if (evaluation == null) return false;
+        if (evaluation == null) return EvaluationOutcome.FAIL_OPEN;
         recordDecision(evaluation.event, evaluation.decision);
-        return evaluation.decision.blocksAction();
+        return evaluation.decision.blocksAction()
+                ? EvaluationOutcome.BLOCK
+                : EvaluationOutcome.ALLOW;
     }
 
     private boolean shouldFilterCandidate(
@@ -599,12 +622,10 @@ public final class AthenaTerminalGate {
         }
     }
 
-    private static KillDecision decide(
+    static KillDecision decide(
             ResidencyTarget target, ActionProfile profile) {
-        ResidencyTarget uidTarget = new ResidencyTarget(
-                null, target.uid(), target.pid());
         KillContext context = new KillContext(
-                uidTarget,
+                target,
                 profile.path,
                 profile.featureId,
                 profile.hookTargetId);
@@ -920,6 +941,12 @@ public final class AthenaTerminalGate {
             this.adapter = Objects.requireNonNull(adapter, "adapter");
             this.active = active;
         }
+    }
+
+    private enum EvaluationOutcome {
+        BLOCK,
+        ALLOW,
+        FAIL_OPEN
     }
 
     private static final class KillEvaluation {

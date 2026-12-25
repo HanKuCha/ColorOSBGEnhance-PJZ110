@@ -148,6 +148,28 @@ public final class AthenaIdentityAdapterTest {
         assertFailure(
                 adapter.resolveGroup(new e4.z(PACKAGE, 0)),
                 AthenaIdentityAdapter.Failure.EMPTY_GROUP);
+
+        // Isolated/WebView child process alongside the host app UID must resolve to the host UID.
+        int isolatedUid = 99_042;
+        e4.z groupWithIsolated = new e4.z(PACKAGE, 0)
+                .add(new e4.a0(process(PACKAGE, UID, PID)))
+                .add(new e4.a0(process(PACKAGE, isolatedUid, PID + 1)));
+        assertIdentity(
+                adapter.resolveGroup(groupWithIsolated),
+                PACKAGE,
+                UID,
+                com.frostwork.bgenhance.residency.runtime.ResidencyTarget.UNKNOWN_PID);
+
+        // Group containing ONLY isolated UIDs must fail open cleanly.
+        e4.z isolatedOnly = new e4.z(PACKAGE, 0)
+                .add(new e4.a0(process(PACKAGE, isolatedUid, PID + 1)));
+        assertFailure(
+                adapter.resolveGroup(isolatedOnly),
+                AthenaIdentityAdapter.Failure.INVALID_GROUP);
+
+        // Candidate with null procName normalizes to "" to match resolveProcess.
+        ProcDetailInfo nullProc = new ProcDetailInfo(PACKAGE, null, UID, PID, 0);
+        assertIdentity(adapter.resolveCandidate(new e4.a0(nullProc)), PACKAGE, UID, PID);
     }
 
     @Test

@@ -13,6 +13,8 @@ import java.util.Set;
 /** Preheated, in-memory-only identity access for Athena terminal callbacks. */
 public final class AthenaIdentityAdapter {
     private static final int PER_USER_RANGE = 100_000;
+    private static final int FIRST_APP_ZYGOTE_ISOLATED_APP_ID = 90_000;
+    private static final int LAST_ISOLATED_APP_ID = 99_999;
 
     private AthenaIdentityAdapter() {}
 
@@ -229,13 +231,15 @@ public final class AthenaIdentityAdapter {
                 Object uidValue = candidate.uid.invoke(value);
                 Object userIdValue = candidate.userId.invoke(value);
                 if (!(packageValue instanceof String)
-                        || !(processNameValue instanceof String)
+                        || (processNameValue != null && !(processNameValue instanceof String))
                         || !(pidValue instanceof Integer)
                         || !(uidValue instanceof Integer)
                         || !(userIdValue instanceof Integer)) {
                     return IdentityResolution.failed(Failure.OBJECT_CONFLICT);
                 }
 
+                String candidateProcessName =
+                        processNameValue == null ? "" : (String) processNameValue;
                 int uid = ((Integer) uidValue).intValue();
                 int rawPid = ((Integer) pidValue).intValue();
                 int pid = rawPid > 0 ? rawPid : ResidencyTarget.UNKNOWN_PID;
@@ -243,7 +247,7 @@ public final class AthenaIdentityAdapter {
                 if (!processIdentity.packageName.equals(packageValue)
                         || processIdentity.uid != uid
                         || processIdentity.pid != pid
-                        || !processIdentity.processName.equals(processNameValue)
+                        || !processIdentity.processName.equals(candidateProcessName)
                         || !matchesUser(uid, userId)) {
                     return IdentityResolution.failed(Failure.OBJECT_CONFLICT);
                 }
@@ -275,7 +279,7 @@ public final class AthenaIdentityAdapter {
                 if (groups.isEmpty()) return IdentityResolution.failed(Failure.EMPTY_GROUP);
 
                 Identity resolved = null;
-                Set<Integer> uids = new HashSet<>();
+                Set<Integer> appUids = new HashSet<>();
                 for (Map.Entry<?, ?> entry : groups.entrySet()) {
                     if (!(entry.getKey() instanceof Integer)
                             || !(entry.getValue() instanceof List)
@@ -284,7 +288,8 @@ public final class AthenaIdentityAdapter {
                     }
                     int mapUid = ((Integer) entry.getKey()).intValue();
                     if (mapUid < 0) return IdentityResolution.failed(Failure.INVALID_UID);
-                    uids.add(mapUid);
+                    boolean isolated = isIsolatedUid(mapUid);
+                    if (!isolated) appUids.add(mapUid);
                     for (Object candidateValue : (List<?>) entry.getValue()) {
                         IdentityResolution memberResolution = resolveCandidate(candidateValue);
                         Identity member = memberResolution.identityOrNull();
@@ -296,11 +301,11 @@ public final class AthenaIdentityAdapter {
                                 || !matchesUser(member.uid, userId)) {
                             return IdentityResolution.failed(Failure.OBJECT_CONFLICT);
                         }
-                        if (resolved == null) resolved = member;
+                        if (!isolated && resolved == null) resolved = member;
                     }
                 }
-                if (resolved == null) return IdentityResolution.failed(Failure.EMPTY_GROUP);
-                if (uids.size() != 1) {
+                if (resolved == null) return IdentityResolution.failed(Failure.INVALID_GROUP);
+                if (appUids.size() != 1) {
                     return IdentityResolution.failed(Failure.MULTIPLE_UIDS);
                 }
                 return IdentityResolution.resolved(new Identity(
@@ -310,6 +315,22 @@ public final class AthenaIdentityAdapter {
                         ""));
             } catch (ReflectiveOperationException | RuntimeException error) {
                 return IdentityResolution.failed(Failure.REFLECTION_FAILED);
+            }
+        }
+
+        public ActionCodeResolution resolveDirectActionCode(Object action) {
+            if (action == null || !owner.clearBaseType.isInstance(action)) {
+                return ActionCodeResolution.failed(Failure.INVALID_ACTION_OWNER);
+            }
+            try {
+                Object codeValue = owner.actionCode.invoke(action);
+                if (!(codeValue instanceof Integer)
+                        || ((Integer) codeValue).intValue() <= 0) {
+                    return ActionCodeResolution.failed(Failure.INVALID_ACTION_CODE);
+                }
+                return ActionCodeResolution.resolved(((Integer) codeValue).intValue());
+            } catch (ReflectiveOperationException | RuntimeException error) {
+                return ActionCodeResolution.failed(Failure.REFLECTION_FAILED);
             }
         }
 
@@ -499,11 +520,14 @@ public final class AthenaIdentityAdapter {
     private static final class OwnerAccessors {
         private final Field action;
         private final Class<?> actionType;
+        private final Class<?> clearBaseType;
         private final Method actionCode;
 
-        private OwnerAccessors(Field action, Class<?> actionType, Method actionCode) {
+        private OwnerAccessors(
+                Field action, Class<?> actionType, Class<?> clearBaseType, Method actionCode) {
             this.action = action;
             this.actionType = actionType;
+            this.clearBaseType = clearBaseType;
             this.actionCode = actionCode;
         }
 
@@ -532,7 +556,8 @@ public final class AthenaIdentityAdapter {
                 throw new InvalidAccessorException();
             }
             actionCode.setAccessible(true);
-            return new OwnerAccessors(action, actionType, actionCode);
+            return new OwnerAccessors(
+                    action, actionType, actionCode.getDeclaringClass(), actionCode);
         }
     }
 
@@ -593,6 +618,13 @@ public final class AthenaIdentityAdapter {
 
     private static boolean matchesUser(int uid, int userId) {
         return uid >= 0 && (userId < 0 || uid / PER_USER_RANGE == userId);
+    }
+
+    static boolean isIsolatedUid(int uid) {
+        if (uid < 0) return false;
+        int appId = uid % PER_USER_RANGE;
+        return appId >= FIRST_APP_ZYGOTE_ISOLATED_APP_ID
+                && appId <= LAST_ISOLATED_APP_ID;
     }
 
     private static final class InvalidAccessorException extends Exception {}

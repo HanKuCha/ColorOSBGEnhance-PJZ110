@@ -73,6 +73,44 @@ public final class AthenaTerminalGateTest {
         assertSame(ORIGINAL, installer.hookers.get(0).intercept(chain));
         assertEquals(1, chain.proceedCalls());
         assertEquals(0, decisions.get());
+
+        // Installing after shutdown must refuse to activate.
+        AthenaTerminalGate preShutdown = gateForInstall(
+                target -> null,
+                new RecordingDiagnostics(),
+                new FakeInstaller(-1, 1),
+                AthenaIdentityAdapter::prepare,
+                new RecordingDeoptimizer(-1, false));
+        preShutdown.shutdown();
+        assertEquals("FAILED_FAIL_OPEN:SHUTDOWN",
+                preShutdown.install(getClass().getClassLoader()));
+    }
+
+    @Test
+    public void outerMemoryFailOpenDoesNotSuppressInnerScalarProtection() throws Throwable {
+        RecordingDiagnostics diagnostics = new RecordingDiagnostics();
+        RuntimeConfigSnapshot snapshot = snapshot(
+                true, false, policies(KillPolicy.all()), Map.of());
+        AthenaTerminalGate gate = activeGate(
+                resolverFor(snapshot, Map.of(PROTECTED, UID), false),
+                diagnostics);
+
+        FakeChain innerScalar = returning(
+                ORIGINAL, null, PID, UID, PROTECTED + ":worker",
+                100, 100, 4012, 0, "detail", "desc", PROTECTED);
+        // Outer memorySingle gets an invalid candidate object -> fails open without
+        // suppressing inner scalar hook; inner scalar uses origCode fallback (4012) when effCode=0.
+        FakeChain outerSingle = new FakeChain(
+                new e4.t(4012),
+                ignored -> gate.interceptMemoryShared(innerScalar),
+                new Object(),
+                new e4.y());
+
+        assertNull(gate.interceptMemorySingle(outerSingle));
+        assertEquals(1, outerSingle.proceedCalls());
+        assertEquals(0, innerScalar.proceedCalls());
+        assertEquals(1, diagnostics.failures.size());
+        assertEquals(1, diagnostics.decisions.size());
     }
 
     @Test
