@@ -3,8 +3,11 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    app:cardCornerRadius="18dp"
-    app:cardElevation="0dp">
+    app:cardBackgroundColor="@color/popup_bg"
+    app:cardCornerRadius="16dp"
+    app:cardElevation="0dp"
+    app:strokeColor="@color/popup_stroke"
+    app:strokeWidth="1dp">
 
     <ScrollView
         android:id="@+id/diagnostics_popup_scroll"
@@ -18,8 +21,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp">
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
 
             <TextView
                 android:id="@+id/diagnostics_popup_save"
@@ -27,9 +30,9 @@
                 android:layout_height="wrap_content"
                 android:foreground="?attr/selectableItemBackground"
                 android:gravity="center_vertical"
-                android:minHeight="56dp"
-                android:paddingStart="20dp"
-                android:paddingEnd="20dp"
+                android:minHeight="@dimen/setting_option_min_height"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
                 android:text="@string/diagnostics_full_export_action"
                 android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.Option" />
 
@@ -39,18 +42,18 @@
                 android:layout_height="wrap_content"
                 android:foreground="?attr/selectableItemBackground"
                 android:gravity="center_vertical"
-                android:minHeight="56dp"
-                android:paddingStart="20dp"
-                android:paddingEnd="20dp"
+                android:minHeight="@dimen/setting_option_min_height"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
                 android:text="@string/reset_stats"
                 android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.Option" />
 
             <View
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
-                android:layout_marginStart="20dp"
+                android:layout_marginStart="16dp"
                 android:layout_marginTop="4dp"
-                android:layout_marginEnd="20dp"
+                android:layout_marginEnd="16dp"
                 android:layout_marginBottom="4dp"
                 android:background="@color/divider" />
 
@@ -63,10 +66,10 @@
                 android:importantForAccessibility="no"
                 android:minHeight="@dimen/setting_option_min_height"
                 android:orientation="horizontal"
-                android:paddingStart="20dp"
-                android:paddingTop="10dp"
-                android:paddingEnd="14dp"
-                android:paddingBottom="10dp">
+                android:paddingStart="16dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="6dp">
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -75,7 +78,7 @@
                     android:importantForAccessibility="noHideDescendants"
                     android:orientation="vertical"
                     android:paddingStart="0dp"
-                    android:paddingEnd="10dp">
+                    android:paddingEnd="8dp">
 
                     <TextView
                         android:id="@+id/diagnostics_popup_verbose_title"

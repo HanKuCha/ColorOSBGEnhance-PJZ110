@@ -24,8 +24,8 @@ public final class RiskNoticeView extends LinearLayout {
     public RiskNoticeView(Context context, AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
         setOrientation(VERTICAL);
-        setPadding(UiUtils.dp(context, 20), UiUtils.dp(context, 16),
-                UiUtils.dp(context, 20), UiUtils.dp(context, 14));
+        setPadding(UiUtils.dp(context, 16), UiUtils.dp(context, 14),
+                UiUtils.dp(context, 16), UiUtils.dp(context, 12));
 
         badges = new LinearLayout(context);
         badges.setOrientation(usesStackedBadges(context) ? VERTICAL : HORIZONTAL);
@@ -38,37 +38,43 @@ public final class RiskNoticeView extends LinearLayout {
         summary.setTextAppearance(R.style.TextAppearance_ColorOSBgEnhance_Summary);
         LayoutParams summaryParams = new LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        summaryParams.topMargin = UiUtils.dp(context, 9);
+        summaryParams.topMargin = UiUtils.dp(context, 8);
         addView(summary, summaryParams);
     }
 
     public void bind(FeatureCatalog.Risk risk, boolean experimental) {
-        badges.removeAllViews();
-        addBadge(labelForRisk(risk), colorForRisk(risk), false);
-        if (experimental) {
-            addBadge(R.string.risk_experimental, R.color.risk_badge_experimental, true);
-        }
-        summary.setText(summaryFor(risk, experimental));
+        bind(risk, experimental, 0);
     }
 
-    private void addBadge(int textRes, int colorRes, boolean addStartMargin) {
+    public void bind(FeatureCatalog.Risk risk, boolean experimental, int customSummaryRes) {
+        badges.removeAllViews();
+        addBadge(labelForRisk(risk), bgColorForRisk(risk), textColorForRisk(risk), false);
+        if (experimental) {
+            addBadge(R.string.risk_experimental,
+                    R.color.risk_experimental_bg,
+                    R.color.risk_experimental_text,
+                    true);
+        }
+        summary.setText(customSummaryRes != 0 ? customSummaryRes : summaryFor(risk, experimental));
+    }
+
+    private void addBadge(int textRes, int bgColorRes, int textColorRes, boolean addStartMargin) {
         TextView badge = new TextView(getContext());
         badge.setText(textRes);
-        badge.setTextColor(getContext().getColor(android.R.color.white));
+        badge.setTextColor(getContext().getColor(textColorRes));
         badge.setTextSize(12f);
         badge.setTypeface(badge.getTypeface(), android.graphics.Typeface.BOLD);
         badge.setGravity(Gravity.CENTER);
         badge.setIncludeFontPadding(false);
-        badge.setMinHeight(UiUtils.dp(getContext(), 30));
+        badge.setMinHeight(UiUtils.dp(getContext(), 28));
         badge.setMaxLines(2);
-        badge.setMinWidth(UiUtils.dp(getContext(), 96));
-        badge.setPadding(UiUtils.dp(getContext(), 10), UiUtils.dp(getContext(), 5),
-                UiUtils.dp(getContext(), 10), UiUtils.dp(getContext(), 5));
+        badge.setPadding(UiUtils.dp(getContext(), 10), UiUtils.dp(getContext(), 4),
+                UiUtils.dp(getContext(), 10), UiUtils.dp(getContext(), 4));
 
         GradientDrawable background = new GradientDrawable();
         background.setShape(GradientDrawable.RECTANGLE);
-        background.setColor(getContext().getColor(colorRes));
-        background.setCornerRadius(UiUtils.dp(getContext(), 6));
+        background.setColor(getContext().getColor(bgColorRes));
+        background.setCornerRadius(UiUtils.dp(getContext(), 8));
         badge.setBackground(background);
 
         LayoutParams params = new LayoutParams(
@@ -94,11 +100,18 @@ public final class RiskNoticeView extends LinearLayout {
         return R.string.risk_recommended;
     }
 
-    private static int colorForRisk(FeatureCatalog.Risk risk) {
-        if (risk == FeatureCatalog.Risk.VERY_HIGH) return R.color.risk_badge_very_high;
-        if (risk == FeatureCatalog.Risk.HIGH) return R.color.risk_badge_high;
-        if (risk == FeatureCatalog.Risk.MEDIUM) return R.color.risk_badge_medium;
-        return R.color.risk_badge_recommended;
+    private static int bgColorForRisk(FeatureCatalog.Risk risk) {
+        if (risk == FeatureCatalog.Risk.VERY_HIGH) return R.color.risk_very_high_bg;
+        if (risk == FeatureCatalog.Risk.HIGH) return R.color.risk_high_bg;
+        if (risk == FeatureCatalog.Risk.MEDIUM) return R.color.risk_medium_bg;
+        return R.color.risk_recommended_bg;
+    }
+
+    private static int textColorForRisk(FeatureCatalog.Risk risk) {
+        if (risk == FeatureCatalog.Risk.VERY_HIGH) return R.color.risk_very_high_text;
+        if (risk == FeatureCatalog.Risk.HIGH) return R.color.risk_high_text;
+        if (risk == FeatureCatalog.Risk.MEDIUM) return R.color.risk_medium_text;
+        return R.color.risk_recommended_text;
     }
 
     private static int summaryFor(FeatureCatalog.Risk risk, boolean experimental) {

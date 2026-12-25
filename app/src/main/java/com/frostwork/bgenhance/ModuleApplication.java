@@ -11,6 +11,7 @@ import com.frostwork.bgenhance.residency.config.RuntimeConfigDocument;
 import com.frostwork.bgenhance.diagnostics.DiagnosticsBootId;
 import com.frostwork.bgenhance.diagnostics.DiagnosticsRetentionPolicy;
 import com.frostwork.bgenhance.diagnostics.ResidencyDiagnosticsBackend;
+import com.google.android.material.color.DynamicColors;
 import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
 import java.util.Map;
@@ -57,14 +58,20 @@ public final class ModuleApplication extends Application
     private static volatile String sSyncError = "service_not_connected";
     private static volatile ResidencyDiagnosticsBackend sDiagnosticsBackend;
     private static volatile String sDiagnosticsBootId = "";
+    private static final long PROCESS_START_ELAPSED_MS = android.os.SystemClock.elapsedRealtime();
 
     @Override
     public void onCreate() {
         super.onCreate();
+        DynamicColors.applyToActivitiesIfAvailable(this);
         initializeDiagnostics(this);
         ModuleSettings.ensureDefaults(this);
         ModuleSettings.prefs(this).registerOnSharedPreferenceChangeListener(this);
         XposedServiceHelper.registerListener(this);
+    }
+
+    public static long processElapsedMillis() {
+        return Math.max(0L, android.os.SystemClock.elapsedRealtime() - PROCESS_START_ELAPSED_MS);
     }
 
     public interface StateListener {

@@ -138,16 +138,18 @@ public final class DiagnosticsBehaviorDetailActivityLayoutTest {
                 R.id.diagnostics_popup_verbose_switch);
         assertTrue(verboseView instanceof MaterialCheckBox);
         MaterialCheckBox verbose = (MaterialCheckBox) verboseView;
-        assertEquals(dp(activity, 56), verboseRow.getMinimumHeight());
+        int optionMinHeight = activity.getResources().getDimensionPixelSize(
+                R.dimen.setting_option_min_height);
+        assertEquals(optionMinHeight, verboseRow.getMinimumHeight());
         assertTrue(verboseRow.isClickable());
         assertTrue(verbose.isClickable());
         assertTrue(verbose.getImportantForAccessibility()
                 != View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO,
                 verboseRow.getImportantForAccessibility());
-        assertEquals(dp(activity, 56), popup.getContentView().findViewById(
+        assertEquals(optionMinHeight, popup.getContentView().findViewById(
                 R.id.diagnostics_popup_save).getMinimumHeight());
-        assertEquals(dp(activity, 56), popup.getContentView().findViewById(
+        assertEquals(optionMinHeight, popup.getContentView().findViewById(
                 R.id.diagnostics_popup_clear).getMinimumHeight());
         assertTrue(popup.getContentView().findViewById(
                 R.id.diagnostics_popup_save).isClickable());
@@ -195,7 +197,9 @@ public final class DiagnosticsBehaviorDetailActivityLayoutTest {
 
         assertTrue(verboseView instanceof MaterialCheckBox);
         MaterialCheckBox verbose = (MaterialCheckBox) verboseView;
-        assertEquals(dp(context, 56), verboseRow.getMinimumHeight());
+        int optionMinHeight = context.getResources().getDimensionPixelSize(
+                R.dimen.setting_option_min_height);
+        assertEquals(optionMinHeight, verboseRow.getMinimumHeight());
         assertTrue(verbose.isClickable());
         assertTrue(verbose.getImportantForAccessibility()
                 != View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -212,7 +216,7 @@ public final class DiagnosticsBehaviorDetailActivityLayoutTest {
                 View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         popup.layout(0, 0, width, popup.getMeasuredHeight());
-        assertTrue(verboseRow.getMeasuredHeight() >= dp(context, 56));
+        assertTrue(verboseRow.getMeasuredHeight() >= optionMinHeight);
     }
 
     @Test

@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="android:fontFamily">sans</item>
+        <item name="android:fontFamily">sans-serif</item>
         <item name="android:windowBackground">@color/page_bg</item>
-        <item name="android:statusBarColor">@color/page_bg</item>
-        <item name="android:navigationBarColor">@color/page_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="colorPrimary">@color/brand</item>
-        <item name="colorOnPrimary">#FF102A52</item>
+        <item name="colorOnPrimary">#FF0B2447</item>
         <item name="colorPrimaryContainer">@color/brand_soft</item>
         <item name="colorOnPrimaryContainer">@color/item_title</item>
         <item name="colorSecondary">@color/brand</item>
@@ -17,12 +17,12 @@
         <item name="colorSurfaceContainerLowest">@color/page_bg</item>
         <item name="colorSurfaceContainerLow">@color/card_bg</item>
         <item name="colorSurfaceContainer">@color/card_bg</item>
-        <item name="colorSurfaceContainerHigh">@color/field_bg</item>
+        <item name="colorSurfaceContainerHigh">@color/popup_bg</item>
         <item name="colorSurfaceContainerHighest">@color/chip_neutral</item>
         <item name="colorOnSurface">@color/item_title</item>
         <item name="colorSurfaceVariant">@color/field_bg</item>
         <item name="colorOnSurfaceVariant">@color/item_summary</item>
-        <item name="colorOutline">@color/item_summary</item>
+        <item name="colorOutline">@color/popup_stroke</item>
         <item name="colorOutlineVariant">@color/divider</item>
         <item name="colorError">@color/error</item>
         <item name="colorOnError">#FF4F0008</item>

@@ -187,7 +187,8 @@ public final class ResidencyUiLayoutTest {
         ContextThemeWrapper context = themedContext();
         int minimum = context.getResources().getDimensionPixelSize(
                 R.dimen.setting_row_min_height);
-        int compact = dp(context, 56);
+        int compact = context.getResources().getDimensionPixelSize(
+                R.dimen.setting_option_min_height);
         View home = inflate(context, R.layout.activity_settings);
         View popup = inflate(context, R.layout.popup_diagnostics_options);
         View importer = inflate(context, R.layout.activity_residency_import);
@@ -220,7 +221,9 @@ public final class ResidencyUiLayoutTest {
 
         assertTrue(verboseView instanceof MaterialCheckBox);
         MaterialCheckBox verbose = (MaterialCheckBox) verboseView;
-        assertEquals(dp(context, 56), verboseRow.getMinimumHeight());
+        int optionMinHeight = context.getResources().getDimensionPixelSize(
+                R.dimen.setting_option_min_height);
+        assertEquals(optionMinHeight, verboseRow.getMinimumHeight());
         assertTrue(verbose.isClickable());
         assertTrue(verbose.getImportantForAccessibility()
                 != View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -237,7 +240,7 @@ public final class ResidencyUiLayoutTest {
                 View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         popup.layout(0, 0, width, popup.getMeasuredHeight());
-        assertTrue(verboseRow.getMeasuredHeight() >= dp(context, 56));
+        assertTrue(verboseRow.getMeasuredHeight() >= optionMinHeight);
     }
 
     @Test
@@ -293,10 +296,10 @@ public final class ResidencyUiLayoutTest {
         assertDropdownValue(
                 landscape, R.layout.activity_residency_apps, R.id.residency_status_filter);
         TypedArray style = portrait.obtainStyledAttributes(
-                R.style.Widget_ColorOSBgEnhance_DropdownValue,
-                new int[] {android.R.attr.textStyle});
+                R.style.TextAppearance_ColorOSBgEnhance_DropdownValue,
+                new int[] {android.R.attr.fontFamily});
         try {
-            assertEquals(Typeface.BOLD, style.getInt(0, Typeface.NORMAL));
+            assertEquals("sans-serif-medium", style.getString(0));
         } finally {
             style.recycle();
         }
@@ -316,9 +319,9 @@ public final class ResidencyUiLayoutTest {
                 landscape, R.layout.activity_residency_apps, R.id.residency_status_filter_label);
         TypedArray titleStyle = portrait.obtainStyledAttributes(
                 R.style.TextAppearance_ColorOSBgEnhance_SettingTitle,
-                new int[] {android.R.attr.textStyle});
+                new int[] {android.R.attr.fontFamily});
         try {
-            assertEquals(Typeface.BOLD, titleStyle.getInt(0, Typeface.NORMAL));
+            assertEquals("sans-serif-medium", titleStyle.getString(0));
         } finally {
             titleStyle.recycle();
         }
@@ -625,7 +628,7 @@ public final class ResidencyUiLayoutTest {
         assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, summaryParams.width);
         assertEquals(0f, summaryParams.weight, 0f);
         assertTrue(summaryParams.topMargin > 0);
-        assertTrue(badge.getMinimumWidth() >= dp(context, 96));
+        assertTrue(badge.getMinimumWidth() >= dp(context, 80));
     }
 
     private static void assertFilled(View root, int editTextId) {

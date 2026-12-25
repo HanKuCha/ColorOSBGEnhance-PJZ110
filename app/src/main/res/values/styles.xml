@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="android:fontFamily">sans</item>
+        <item name="android:fontFamily">sans-serif</item>
         <item name="android:windowBackground">@color/page_bg</item>
-        <item name="android:statusBarColor">@color/page_bg</item>
-        <item name="android:navigationBarColor">@color/page_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="colorPrimary">@color/brand</item>
         <item name="colorOnPrimary">@android:color/white</item>
@@ -17,12 +17,12 @@
         <item name="colorSurfaceContainerLowest">@color/page_bg</item>
         <item name="colorSurfaceContainerLow">@color/card_bg</item>
         <item name="colorSurfaceContainer">@color/card_bg</item>
-        <item name="colorSurfaceContainerHigh">@color/field_bg</item>
+        <item name="colorSurfaceContainerHigh">@color/popup_bg</item>
         <item name="colorSurfaceContainerHighest">@color/chip_neutral</item>
         <item name="colorOnSurface">@color/item_title</item>
         <item name="colorSurfaceVariant">@color/field_bg</item>
         <item name="colorOnSurfaceVariant">@color/item_summary</item>
-        <item name="colorOutline">@color/item_summary</item>
+        <item name="colorOutline">@color/popup_stroke</item>
         <item name="colorOutlineVariant">@color/divider</item>
         <item name="colorError">@color/error</item>
         <item name="colorOnError">@android:color/white</item>
@@ -35,41 +35,49 @@
         <item name="cardBackgroundColor">@color/card_bg</item>
         <item name="cardCornerRadius">@dimen/card_radius</item>
         <item name="cardElevation">0dp</item>
-        <item name="strokeWidth">0dp</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="strokeColor">@color/card_stroke</item>
     </style>
 
-    <style name="TextAppearance.ColorOSBgEnhance.PageTitle" parent="TextAppearance.Material3.HeadlineLarge">
+    <style name="TextAppearance.ColorOSBgEnhance.PageTitle" parent="TextAppearance.Material3.HeadlineMedium">
+        <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:textColor">@color/title_text</item>
         <item name="android:textSize">@dimen/page_title_size</item>
         <item name="android:textStyle">bold</item>
     </style>
 
     <style name="TextAppearance.ColorOSBgEnhance.SettingTitle" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:textColor">@color/item_title</item>
         <item name="android:textSize">@dimen/setting_title_size</item>
-        <item name="android:textStyle">bold</item>
+        <item name="android:textStyle">normal</item>
     </style>
 
     <style name="TextAppearance.ColorOSBgEnhance.Summary" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:fontFamily">sans-serif</item>
         <item name="android:textColor">@color/item_summary</item>
         <item name="android:textSize">@dimen/setting_summary_size</item>
+        <item name="android:lineSpacingMultiplier">1.15</item>
     </style>
 
-    <style name="TextAppearance.ColorOSBgEnhance.CardTitle" parent="TextAppearance.Material3.TitleLarge">
+    <style name="TextAppearance.ColorOSBgEnhance.CardTitle" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:textColor">@color/item_title</item>
         <item name="android:textSize">@dimen/card_title_size</item>
-        <item name="android:textStyle">bold</item>
+        <item name="android:textStyle">normal</item>
     </style>
 
     <style name="TextAppearance.ColorOSBgEnhance.SectionLabel" parent="TextAppearance.Material3.LabelLarge">
+        <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:textColor">@color/item_summary</item>
-        <item name="android:textSize">14sp</item>
-        <item name="android:textStyle">bold</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">normal</item>
     </style>
 
     <style name="TextAppearance.ColorOSBgEnhance.Option" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:fontFamily">sans-serif</item>
         <item name="android:textColor">@color/item_title</item>
-        <item name="android:textSize">16sp</item>
+        <item name="android:textSize">15sp</item>
     </style>
 
     <style name="TextAppearance.ColorOSBgEnhance.DropdownValue" parent="TextAppearance.ColorOSBgEnhance.SettingTitle" />
@@ -88,6 +96,7 @@
         <item name="boxStrokeWidthFocused">0dp</item>
         <item name="hintEnabled">false</item>
         <item name="startIconTint">@color/item_summary</item>
+        <item name="endIconTint">@color/item_summary</item>
     </style>
 
     <style name="Widget.ColorOSBgEnhance.Dropdown" parent="Widget.Material3.TextInputLayout.FilledBox.ExposedDropdownMenu">
@@ -104,7 +113,7 @@
 
     <style name="Widget.ColorOSBgEnhance.DropdownValue" parent="Widget.Material3.AutoCompleteTextView.FilledBox">
         <item name="android:dropDownVerticalOffset">4dp</item>
-        <item name="android:ellipsize">none</item>
+        <item name="android:ellipsize">end</item>
         <item name="android:gravity">center</item>
         <item name="android:includeFontPadding">false</item>
         <item name="android:inputType">none</item>
@@ -114,8 +123,7 @@
         <item name="android:popupElevation">8dp</item>
         <item name="android:textAlignment">center</item>
         <item name="android:textAppearance">@style/TextAppearance.ColorOSBgEnhance.DropdownValue</item>
-        <item name="android:textStyle">bold</item>
-        <item name="dropDownBackgroundTint">@color/card_bg</item>
+        <item name="dropDownBackgroundTint">@color/popup_bg</item>
         <item name="simpleItemLayout">@layout/item_residency_dropdown_option</item>
     </style>
 
@@ -144,13 +152,13 @@
     </style>
 
     <style name="Widget.ColorOSBgEnhance.SegmentedButton" parent="Widget.Material3.Button.OutlinedButton">
-        <item name="android:minHeight">48dp</item>
+        <item name="android:minHeight">44dp</item>
         <item name="android:minWidth">0dp</item>
         <item name="android:maxLines">2</item>
         <item name="android:ellipsize">none</item>
         <item name="android:gravity">center</item>
-        <item name="android:paddingStart">4dp</item>
-        <item name="android:paddingEnd">4dp</item>
+        <item name="android:paddingStart">6dp</item>
+        <item name="android:paddingEnd">6dp</item>
         <item name="android:textSize">14sp</item>
         <item name="android:autoSizeTextType">uniform</item>
         <item name="android:autoSizeMinTextSize">10sp</item>
