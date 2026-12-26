@@ -452,6 +452,30 @@ public final class ResidencyUiLayoutTest {
     }
 
     @Test
+    public void edgeToEdgeToolbarsWrapContentSoStatusBarInsetsNeverCollapseNavigationIcons() {
+        int[] layouts = {
+            R.layout.activity_residency_apps,
+            R.layout.activity_residency_app_picker,
+            R.layout.activity_residency_policy,
+            R.layout.activity_residency_policy_detail,
+            R.layout.activity_feature_settings
+        };
+        ContextThemeWrapper portrait = portraitContext(1f);
+        for (int layout : layouts) {
+            View root = inflate(portrait, layout);
+            View toolbar = root.findViewById(R.id.toolbar);
+            assertNotNull(toolbar);
+            assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, toolbar.getLayoutParams().height);
+            assertTrue(toolbar.getMinimumHeight() >= dp(portrait, 56));
+        }
+        ContextThemeWrapper landscape = landscapeContext(1f);
+        View pickerLand = inflate(landscape, R.layout.activity_residency_app_picker);
+        View pickerToolbar = pickerLand.findViewById(R.id.toolbar);
+        assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, pickerToolbar.getLayoutParams().height);
+        assertTrue(pickerToolbar.getMinimumHeight() >= dp(landscape, 56));
+    }
+
+    @Test
     public void pickerUsesOneListAndItsHeaderOwnsEveryFilterControl() {
         View picker = inflate(R.layout.activity_residency_app_picker);
         View surface = picker.findViewById(R.id.residency_list_surface);

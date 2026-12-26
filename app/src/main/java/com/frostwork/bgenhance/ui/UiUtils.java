@@ -111,6 +111,9 @@ public final class UiUtils {
         final int topBaseT = topTarget != null ? topTarget.getPaddingTop() : 0;
         final int topBaseR = topTarget != null ? topTarget.getPaddingRight() : 0;
         final int topBaseB = topTarget != null ? topTarget.getPaddingBottom() : 0;
+        final int topBaseHeight = topTarget != null && topTarget.getLayoutParams() != null
+                ? topTarget.getLayoutParams().height
+                : ViewGroup.LayoutParams.WRAP_CONTENT;
 
         final int scrollBaseL = scrollTarget != null ? scrollTarget.getPaddingLeft() : 0;
         final int scrollBaseT = scrollTarget != null ? scrollTarget.getPaddingTop() : 0;
@@ -132,6 +135,14 @@ public final class UiUtils {
             Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
             int bottomInset = Math.max(bars.bottom, ime.bottom);
             if (topTarget != null) {
+                if (topBaseHeight > 0 && topTarget.getLayoutParams() != null) {
+                    ViewGroup.LayoutParams lp = topTarget.getLayoutParams();
+                    int expected = topBaseHeight + bars.top;
+                    if (lp.height != expected) {
+                        lp.height = expected;
+                        topTarget.setLayoutParams(lp);
+                    }
+                }
                 topTarget.setPadding(
                         topBaseL + bars.left,
                         topBaseT + bars.top,
