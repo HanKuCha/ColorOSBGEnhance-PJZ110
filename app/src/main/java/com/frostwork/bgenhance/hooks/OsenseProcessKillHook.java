@@ -119,6 +119,7 @@ public final class OsenseProcessKillHook implements FeatureHook {
             recordFailOpen(mapping, identity, subReasonCode, reason);
             return chain.proceed();
         }
+        if (isCoreUid(identity.uid())) return chain.proceed();
 
         HookEvent event = event(mapping, identity, reason);
         KillDecision decision;
@@ -237,7 +238,7 @@ public final class OsenseProcessKillHook implements FeatureHook {
             return chain.proceed();
         }
         int uid = HookResidencyRuntime.lookupVerifiedUid(pkgName, userId);
-        if (uid < 0) return chain.proceed();
+        if (uid < 0 || isCoreUid(uid)) return chain.proceed();
 
         KillDecision decision;
         try {
@@ -290,7 +291,7 @@ public final class OsenseProcessKillHook implements FeatureHook {
                 procName = record.processName;
             }
         }
-        if (uid < 0) return chain.proceed();
+        if (uid < 0 || isCoreUid(uid)) return chain.proceed();
 
         KillDecision decision;
         try {
@@ -401,6 +402,10 @@ public final class OsenseProcessKillHook implements FeatureHook {
             this.packageName = packageName;
             this.processName = processName;
         }
+    }
+
+    static boolean isCoreUid(int uid) {
+        return uid < 0 || (uid % 100_000) < 10_000;
     }
 
     static Object complete(OriginalCall originalCall, KillDecision decision) throws Throwable {

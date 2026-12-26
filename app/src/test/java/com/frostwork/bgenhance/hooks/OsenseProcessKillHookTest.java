@@ -61,6 +61,21 @@ public final class OsenseProcessKillHookTest {
     }
 
     @Test
+    public void coreUidClassificationMatchesMultiUserSystemBoundary() {
+        assertTrue(OsenseProcessKillHook.isCoreUid(-1));
+        assertTrue(OsenseProcessKillHook.isCoreUid(0));
+        assertTrue(OsenseProcessKillHook.isCoreUid(1_000));
+        assertTrue(OsenseProcessKillHook.isCoreUid(2_000));
+        assertTrue(OsenseProcessKillHook.isCoreUid(9_999));
+        assertTrue(OsenseProcessKillHook.isCoreUid(999 * 100_000 + 1_000));
+
+        assertFalse(OsenseProcessKillHook.isCoreUid(10_000));
+        assertFalse(OsenseProcessKillHook.isCoreUid(10_711));
+        assertFalse(OsenseProcessKillHook.isCoreUid(99_000));
+        assertFalse(OsenseProcessKillHook.isCoreUid(999 * 100_000 + 10_403));
+    }
+
+    @Test
     public void blocksWithoutProceedAndPassesThroughExactlyOnce() throws Throwable {
         ChainRecorder blocked = new ChainRecorder();
         assertNull(OsenseProcessKillHook.complete(blocked.call(), decision(false)));
