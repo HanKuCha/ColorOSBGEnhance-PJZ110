@@ -287,6 +287,14 @@ public final class HansRefreezeHook implements FeatureHook {
                 FROZEN_STATE_CLASS, loader, this::interceptFrozenToMiddle)) {
             return partialStatus(HansRefreezeRuntime.Capability.FROZEN_TO_MIDDLE);
         }
+        if (!installOne(matrix, HansRefreezeRuntime.Capability.FROZEN_ENTER,
+                FROZEN_STATE_CLASS, loader, this::interceptFrozenEnter)) {
+            return partialStatus(HansRefreezeRuntime.Capability.FROZEN_ENTER);
+        }
+        if (!installOne(matrix, HansRefreezeRuntime.Capability.FROZEN_EXIT,
+                FROZEN_STATE_CLASS, loader, this::interceptFrozenExit)) {
+            return partialStatus(HansRefreezeRuntime.Capability.FROZEN_EXIT);
+        }
         if (!installOne(matrix, HansRefreezeRuntime.Capability.MIDDLE_ENTER,
                 MIDDLE_STATE_CLASS, loader, this::interceptMiddleEnter)) {
             return partialStatus(HansRefreezeRuntime.Capability.MIDDLE_ENTER);
@@ -300,6 +308,7 @@ public final class HansRefreezeHook implements FeatureHook {
             return partialStatus(HansRefreezeRuntime.Capability.MIDDLE_PROCESS_MESSAGE);
         }
 
+        deoptimizeFrozenProcessMessage(loader);
         installOptionalRepeatTiming(loader);
 
         ResidencyRuntimeState initialState;
@@ -320,7 +329,7 @@ public final class HansRefreezeHook implements FeatureHook {
         if (observedState != null && observedState != initialState) {
             onRuntimeStateChanged(observedState);
         }
-        return "INSTALLED:timing=1,state=4";
+        return "INSTALLED:timing=1,state=6";
     }
 
     @Override
@@ -365,6 +374,19 @@ public final class HansRefreezeHook implements FeatureHook {
         if (method == null || !HansRefreezeRuntime.matches(capability, method)) return false;
         return hookInstaller.hookMatching(
                 className, loader, method::equals, hooker) == 1;
+    }
+
+    private void deoptimizeFrozenProcessMessage(ClassLoader loader) {
+        try {
+            Class<?> frozenCls = Class.forName(FROZEN_STATE_CLASS, false, loader);
+            Method processMsg = frozenCls.getDeclaredMethod("processMessage", Message.class);
+            if (!java.lang.reflect.Modifier.isStatic(processMsg.getModifiers())) {
+                HookUtils.deoptimize(processMsg);
+            }
+        } catch (ClassNotFoundException | NoSuchMethodException
+                | LinkageError | RuntimeException ignored) {
+            // Best-effort deoptimization to prevent ART inlining private transToMiddle().
+        }
     }
 
     private void installOptionalRepeatTiming(ClassLoader loader) {
@@ -491,6 +513,38 @@ public final class HansRefreezeHook implements FeatureHook {
             throw error;
         } finally {
             restoreFrame(previous);
+        }
+    }
+
+    /**
+     * Hierarchical StateMachine cleanup: MiddleState is the parent of FrozenState, so
+     * transitioning MiddleState -> FrozenState invokes FrozenState.enter() without
+     * MiddleState.exit().
+     */
+    Object interceptFrozenEnter(XposedInterface.Chain chain) throws Throwable {
+        if (!active) return chain.proceed();
+        HansRefreezeStateAdapter.Resolution resolution = resolveState(
+                chain.getThisObject(), "frozen_enter");
+        if (resolution != null) registry.remove(resolution.stateMachineOrNull());
+        return chain.proceed();
+    }
+
+    /**
+     * Hierarchical StateMachine activation: MiddleState is already active as FrozenState's
+     * parent, so FrozenState -> MiddleState invokes FrozenState.exit() without re-entering
+     * MiddleState.enter().
+     */
+    Object interceptFrozenExit(XposedInterface.Chain chain) throws Throwable {
+        if (!active) return chain.proceed();
+        HansRefreezeStateAdapter.Resolution resolution = resolveState(
+                chain.getThisObject(), "frozen_exit");
+        Object stateMachine = resolution == null ? null : resolution.stateMachineOrNull();
+        boolean activated = stateMachine != null && registry.activate(stateMachine);
+        try {
+            return chain.proceed();
+        } catch (Throwable error) {
+            if (activated) registry.remove(stateMachine);
+            throw error;
         }
     }
 

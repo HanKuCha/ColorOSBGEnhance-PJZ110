@@ -39,6 +39,14 @@ public final class HansRefreezeRuntimeTest {
                 HansAppStateMachine.FrozenState.class,
                 "transToMiddle", void.class);
         assertMethod(
+                matrix, Capability.FROZEN_ENTER,
+                HansAppStateMachine.FrozenState.class,
+                "enter", void.class);
+        assertMethod(
+                matrix, Capability.FROZEN_EXIT,
+                HansAppStateMachine.FrozenState.class,
+                "exit", void.class);
+        assertMethod(
                 matrix, Capability.MIDDLE_ENTER,
                 HansAppStateMachine.MiddleState.class,
                 "enter", void.class);
@@ -58,6 +66,10 @@ public final class HansRefreezeRuntimeTest {
                 "getMtoFCheckTime");
         assertSingleMatch(Capability.FROZEN_TO_MIDDLE,
                 HansAppStateMachine.FrozenState.class, "transToMiddle");
+        assertSingleMatch(Capability.FROZEN_ENTER,
+                HansAppStateMachine.FrozenState.class, "enter");
+        assertSingleMatch(Capability.FROZEN_EXIT,
+                HansAppStateMachine.FrozenState.class, "exit");
         assertSingleMatch(Capability.MIDDLE_ENTER,
                 HansAppStateMachine.MiddleState.class, "enter");
         assertSingleMatch(Capability.MIDDLE_EXIT,

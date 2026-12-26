@@ -95,7 +95,7 @@ public final class HansRefreezeHookTest {
                 (runnable, delayMs) -> true,
                 (stateMachine, token) -> true);
 
-        assertEquals("INSTALLED:timing=1,state=4",
+        assertEquals("INSTALLED:timing=1,state=6",
                 hook.install(OplusHansPackage.class.getClassLoader()));
         assertEquals(1, registered.get());
 
@@ -156,6 +156,87 @@ public final class HansRefreezeHookTest {
         assertEquals(1, diagnostics.decisions.size());
         assertEquals(RefreezeDecision.Action.DISABLE_REFREEZE,
                 diagnostics.decisions.get(0).effectiveAction());
+    }
+
+    @Test
+    public void hierarchicalFrozenExitActivatesCycleWithoutMiddleEnterAndBlocksDisabledRefreeze()
+            throws Throwable {
+        AtomicReference<RefreezeMode> mode = new AtomicReference<>(RefreezeMode.AFTER_WAKE);
+        RecordingDiagnostics diagnostics = new RecordingDiagnostics();
+        HansRefreezeRegistry registry = new HansRefreezeRegistry(8);
+        HansRefreezeHook hook = hook(
+                target -> timingDecision(target, 9_000L, false),
+                (target, source) -> refreezeDecision(
+                        target, source, mode.get(), 12_000L, false),
+                diagnostics,
+                registry);
+        Fixture fixture = fixture("Alarm");
+
+        AtomicReference<Object> nestedTimingResult = new AtomicReference<>();
+        FakeChain frozen = FakeChain.calling(fixture.frozen, () -> {
+            FakeChain timing = FakeChain.returning(
+                    1_111L, null, UID, PACKAGE, 0, 0L, "Alarm");
+            nestedTimingResult.set(hook.interceptTiming(timing));
+            return null;
+        });
+        assertNull(hook.interceptFrozenToMiddle(frozen));
+        assertEquals(Long.valueOf(12_000L), nestedTimingResult.get());
+        assertNull(registry.activeCycleOrNull(fixture.stateMachine));
+
+        // Real ColorOS HansAppStateMachine adds FrozenState as a child of MiddleState:
+        // Frozen -> Middle runs FrozenState.exit() without MiddleState.enter().
+        assertNull(hook.interceptFrozenExit(FakeChain.returning(null, fixture.frozen)));
+        assertEquals(WakeSource.ALARM, registry.activeSourceOrNull(fixture.stateMachine));
+
+        mode.set(RefreezeMode.DISABLED);
+        FakeChain blocked = FakeChain.returning(Boolean.FALSE, fixture.middle);
+        assertEquals(Boolean.TRUE,
+                hook.interceptMiddleProcess(blocked, HansRefreezeHook.M_TO_F_MESSAGE));
+        assertEquals(0, blocked.proceedCalls());
+        assertEquals(1, diagnostics.decisions.size());
+        assertEquals(RefreezeDecision.Action.DISABLE_REFREEZE,
+                diagnostics.decisions.get(0).effectiveAction());
+        assertEquals(1, registry.blockedCycles().size());
+
+        // Real ColorOS Middle -> Frozen runs FrozenState.enter() without MiddleState.exit().
+        assertNull(hook.interceptFrozenEnter(FakeChain.returning(null, fixture.frozen)));
+        assertNull(registry.activeCycleOrNull(fixture.stateMachine));
+        assertTrue(registry.blockedCycles().isEmpty());
+
+        FakeChain afterRefreeze = FakeChain.returning(Boolean.FALSE, fixture.middle);
+        assertEquals(Boolean.FALSE,
+                hook.interceptMiddleProcess(afterRefreeze, HansRefreezeHook.M_TO_F_MESSAGE));
+        assertEquals(1, afterRefreeze.proceedCalls());
+    }
+
+    @Test
+    public void hierarchicalFrozenExitWithoutTransToMiddleOrOnFailureNeverLeaksCycle()
+            throws Throwable {
+        HansRefreezeRegistry registry = new HansRefreezeRegistry(8);
+        RecordingDiagnostics diagnostics = new RecordingDiagnostics();
+        HansRefreezeHook hook = hook(
+                target -> timingDecision(target, 9_000L, false),
+                (target, source) -> refreezeDecision(
+                        target, source, RefreezeMode.DISABLED, 0L, false),
+                diagnostics,
+                registry);
+
+        // Frozen -> Running (or failed freeze rollback) runs FrozenState.exit() without transToMiddle.
+        Fixture directExit = fixture(null);
+        assertNull(hook.interceptFrozenExit(FakeChain.returning(null, directExit.frozen)));
+        assertNull(registry.activeCycleOrNull(directExit.stateMachine));
+        assertTrue(diagnostics.failures.isEmpty());
+
+        // Exception inside FrozenState.exit() rolls back the newly activated cycle.
+        Fixture throwingExit = fixture("Packet");
+        hook.interceptFrozenToMiddle(FakeChain.returning(null, throwingExit.frozen));
+        OriginalFailure failure = new OriginalFailure();
+        OriginalFailure thrown = assertThrows(OriginalFailure.class, () ->
+                hook.interceptFrozenExit(FakeChain.calling(throwingExit.frozen, () -> {
+                    throw failure;
+                })));
+        assertSame(failure, thrown);
+        assertNull(registry.activeCycleOrNull(throwingExit.stateMachine));
     }
 
     @Test
@@ -870,7 +951,7 @@ public final class HansRefreezeHookTest {
                         installs.incrementAndGet() == 3 ? 0 : 1);
 
         assertEquals(
-                "FAILED_FAIL_OPEN:PARTIAL=MIDDLE_ENTER",
+                "FAILED_FAIL_OPEN:PARTIAL=FROZEN_ENTER",
                 hook.install(OplusHansPackage.class.getClassLoader()));
         FakeChain timing = FakeChain.returning(
                 6_666L, null, UID, PACKAGE, 0, 0L, "");
@@ -880,7 +961,7 @@ public final class HansRefreezeHookTest {
     }
 
     @Test
-    public void successfulInstallationRequiresAllFiveMethods() throws Throwable {
+    public void successfulInstallationRequiresAllSevenMethods() throws Throwable {
         AtomicInteger installs = new AtomicInteger();
         HansRefreezeHook hook = new HansRefreezeHook(
                 target -> timingDecision(target, 7_000L, false),
@@ -893,9 +974,9 @@ public final class HansRefreezeHookTest {
                     return 1;
                 });
 
-        assertEquals("INSTALLED:timing=1,state=4",
+        assertEquals("INSTALLED:timing=1,state=6",
                 hook.install(OplusHansPackage.class.getClassLoader()));
-        assertEquals(5, installs.get());
+        assertEquals(7, installs.get());
         FakeChain timing = FakeChain.returning(
                 6_666L, null, UID, PACKAGE, 0, 0L, "");
         assertEquals(Long.valueOf(7_000L), hook.interceptTiming(timing));
@@ -976,7 +1057,7 @@ public final class HansRefreezeHookTest {
                 HansRefreezeStateAdapter::requestMtoF);
         hookReference.set(hook);
 
-        assertEquals("INSTALLED:timing=1,state=4",
+        assertEquals("INSTALLED:timing=1,state=6",
                 hook.install(OplusHansPackage.class.getClassLoader()));
         assertEquals(Long.valueOf(6_222L), duringRegistrationResult.get());
         FakeChain afterRegistration = FakeChain.returning(
@@ -1395,7 +1476,7 @@ public final class HansRefreezeHookTest {
                 recoveryExecutor,
                 confirmationScheduler,
                 recoveryMessageSender);
-        assertEquals("INSTALLED:timing=1,state=4",
+        assertEquals("INSTALLED:timing=1,state=6",
                 hook.install(OplusHansPackage.class.getClassLoader()));
         return hook;
     }

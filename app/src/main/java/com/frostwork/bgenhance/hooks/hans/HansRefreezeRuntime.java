@@ -42,6 +42,16 @@ public final class HansRefreezeRuntime {
                 frozenStateType,
                 "transToMiddle",
                 void.class));
+        entries.put(Capability.FROZEN_ENTER, resolve(
+                Capability.FROZEN_ENTER,
+                frozenStateType,
+                "enter",
+                void.class));
+        entries.put(Capability.FROZEN_EXIT, resolve(
+                Capability.FROZEN_EXIT,
+                frozenStateType,
+                "exit",
+                void.class));
         entries.put(Capability.MIDDLE_ENTER, resolve(
                 Capability.MIDDLE_ENTER,
                 middleStateType,
@@ -105,6 +115,18 @@ public final class HansRefreezeRuntime {
                 return Modifier.isPrivate(method.getModifiers())
                         && FROZEN_STATE_CLASS.equals(owner)
                         && method.getName().equals("transToMiddle")
+                        && method.getReturnType() == void.class
+                        && parameters.length == 0;
+            case FROZEN_ENTER:
+                return Modifier.isPublic(method.getModifiers())
+                        && FROZEN_STATE_CLASS.equals(owner)
+                        && method.getName().equals("enter")
+                        && method.getReturnType() == void.class
+                        && parameters.length == 0;
+            case FROZEN_EXIT:
+                return Modifier.isPublic(method.getModifiers())
+                        && FROZEN_STATE_CLASS.equals(owner)
+                        && method.getName().equals("exit")
                         && method.getReturnType() == void.class
                         && parameters.length == 0;
             case MIDDLE_ENTER:
@@ -194,6 +216,8 @@ public final class HansRefreezeRuntime {
         STATE_ACCESS,
         M_TO_F_TIMING,
         FROZEN_TO_MIDDLE,
+        FROZEN_ENTER,
+        FROZEN_EXIT,
         MIDDLE_ENTER,
         MIDDLE_EXIT,
         MIDDLE_PROCESS_MESSAGE

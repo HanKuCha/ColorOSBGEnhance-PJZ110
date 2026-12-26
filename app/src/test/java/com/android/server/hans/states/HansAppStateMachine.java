@@ -60,8 +60,13 @@ public class HansAppStateMachine {
     }
 
     public class FrozenState {
+        public void enter() {}
+        public void exit() {}
+        public boolean processMessage(Message message) { return false; }
         private void transToMiddle() {}
 
+        public static void enter(Integer ignored) {}
+        public int exit(String ignored) { return 0; }
         public void transToMiddle(int ignored) {}
         private static void transToMiddle(String ignored) {}
     }
