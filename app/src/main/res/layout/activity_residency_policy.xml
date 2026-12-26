@@ -321,7 +321,7 @@
                                             android:layout_width="match_parent"
                                             android:layout_height="wrap_content"
                                             android:layout_marginTop="3dp"
-                                            android:text="@string/residency_freeze_summary"
+                                            android:text="@string/residency_freeze_card_summary"
                                             android:textAppearance="@style/TextAppearance.ColorOSBgEnhance.Summary" />
 
                                         <TextView

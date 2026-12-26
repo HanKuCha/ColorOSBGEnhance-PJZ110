@@ -638,7 +638,7 @@ public final class ResidencyPolicyActivity extends AppCompatActivity {
     private static int sectionSummary(ResidencyPolicyEditorContract.Section section) {
         switch (section) {
             case KILL: return R.string.residency_kill_summary;
-            case FREEZE: return R.string.residency_freeze_summary;
+            case FREEZE: return R.string.residency_freeze_card_summary;
             case WAKE: return R.string.residency_wake_summary;
             case RESOURCE: return R.string.residency_resource_summary;
             case REFREEZE: return R.string.residency_refreeze_summary;

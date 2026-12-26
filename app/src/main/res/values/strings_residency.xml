@@ -184,6 +184,7 @@
     <string name="residency_kill_process">减少其他后台进程清理</string>
 
     <string name="residency_freeze_title">冻结方式</string>
+    <string name="residency_freeze_card_summary">控制应用的冻结范围、等待时间与亮屏豁免</string>
     <string name="residency_freeze_summary">开启下方选项可阻止对应冻结行为（含系统与原生冻结）；允许系统冻结通常更省电</string>
     <string name="residency_freeze_normal">阻止常规冻结</string>
     <string name="residency_freeze_fast">阻止快速冻结</string>
@@ -203,7 +204,7 @@
     <string name="residency_wake_allow">允许</string>
     <string name="residency_wake_throttle">限制频率</string>
     <string name="residency_wake_block">阻止</string>
-    <string name="residency_wake_cooldown">最短唤醒间隔（秒）</string>
+    <string name="residency_wake_cooldown">最短唤醒间隔</string>
     <string name="residency_wake_other_title">其他后台唤醒</string>
     <string name="residency_wake_block_async">阻止后台通信唤醒</string>
     <string name="residency_wake_block_transaction">阻止应用间请求唤醒</string>
@@ -234,13 +235,13 @@
     <string name="residency_refreeze_system">跟随系统</string>
     <string name="residency_refreeze_after_wake">唤醒后再次冻结</string>
     <string name="residency_refreeze_disabled">暂不再次冻结</string>
-    <string name="residency_refreeze_default_delay">一般唤醒后等待（秒）</string>
-    <string name="residency_refreeze_packet_delay">网络消息后等待（秒）</string>
-    <string name="residency_refreeze_alarm_delay">定时任务后等待（秒）</string>
-    <string name="residency_refreeze_binder_delay">应用间通信后等待（秒）</string>
-    <string name="residency_refreeze_service_delay">服务启动后等待（秒）</string>
-    <string name="residency_refreeze_broadcast_delay">广播后等待（秒）</string>
-    <string name="residency_refreeze_job_delay">后台任务后等待（秒）</string>
+    <string name="residency_refreeze_default_delay">一般唤醒后等待</string>
+    <string name="residency_refreeze_packet_delay">网络消息后等待</string>
+    <string name="residency_refreeze_alarm_delay">定时任务后等待</string>
+    <string name="residency_refreeze_binder_delay">应用间通信后等待</string>
+    <string name="residency_refreeze_service_delay">服务启动后等待</string>
+    <string name="residency_refreeze_broadcast_delay">广播后等待</string>
+    <string name="residency_refreeze_job_delay">后台任务后等待</string>
 
     <string name="residency_input_required">请输入等待时间</string>
     <string name="residency_input_number">请输入有效的秒数，最多保留三位小数</string>
